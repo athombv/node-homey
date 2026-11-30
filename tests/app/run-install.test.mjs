@@ -1,5 +1,6 @@
 import assert from 'node:assert';
 import { EventEmitter } from 'node:events';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import { HomeyAPIV2 } from 'homey-api';
@@ -177,13 +178,13 @@ describe('app install characterization', () => {
     assert.strictEqual(preprocess.mock.callCount(), 0);
   });
 
-  it('characterizes a devkit install failure as logging and process.exit without a code', async (t) => {
+  it('logs context and exits with code 1 when the devkit install fails', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
     const app = new App(appPath);
     const { homey } = createFakeHomey({
       devkit: {
         async runApp() {
-          throw new Error('install failed');
+          throw Object.assign(new Error('Missing File'), { statusCode: 400 });
         },
       },
     });
@@ -194,12 +195,15 @@ describe('app install characterization', () => {
       return true;
     });
     t.mock.method(app, '_getPackStream', async () => {
-      return {};
+      return { path: path.join(appPath, 'app.json') };
     });
     t.mock.method(app, '_getEnv', async () => {
       return {};
     });
-    t.mock.method(Log, 'error', () => {});
+    const errorLogs = [];
+    t.mock.method(Log, 'error', (message) => {
+      errorLogs.push(String(message));
+    });
     t.mock.method(process, 'exit', (code) => {
       exitCalls.push(code);
     });
@@ -207,7 +211,12 @@ describe('app install characterization', () => {
     const result = await app.install({ homey });
 
     assert.strictEqual(result, undefined);
-    assert.deepStrictEqual(exitCalls, [undefined]);
+    assert.deepStrictEqual(exitCalls, [1]);
+    assert.match(errorLogs[0], /Missing File/);
+    assert.match(
+      errorLogs[1],
+      /^Install failed \(HTTP 400, archive app\.json of \d+(\.\d+)? \w+\)$/,
+    );
   });
 });
 
