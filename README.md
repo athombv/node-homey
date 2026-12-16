@@ -70,13 +70,6 @@ The smoke test pulls `alpine:3.20` when it is not available locally, runs a one-
 container, and removes the container afterward. It is not part of normal tests or CI. Override the
 image with `HOMEY_TEST_DOCKER_IMAGE` or the socket with `HOMEY_TEST_DOCKER_SOCKET` when needed.
 
-### Updating homey-api
-
-The v4 runtime specifications omit operation visibility and scopes. After pinning a new
-`homey-api` release, run `node scripts/update-api-scopes.mjs ../node-homey-api` with a checkout
-containing its release tag. Commit the regenerated `assets/api-scopes.json` with the dependency
-update. The CLI uses it offline to expose only public operations.
-
 ## Releasing
 
 Maintainers can find the stable and testing release procedures in [RELEASING.md](RELEASING.md).
