@@ -18,6 +18,29 @@ $ homey --help
 
 Or read the [getting started](https://apps.developer.homey.app/the-basics/getting-started) documentation.
 
+## Cloud profiles and connection discovery
+
+The CLI reuses your account profile and Homey list for five minutes across commands. After
+adding a Homey, changing your network settings or updating your account, run either command
+to refresh both.
+
+```bash
+homey list --refresh
+homey whoami --refresh
+```
+
+If Cloud returns HTTP 429 for the profile, the CLI waits one minute before trying again, even
+with `--refresh`. During that minute it can use a profile less than an hour old for the same
+credential. Without one, the command reports the rate limit.
+
+Successful HTTPS discovery pings can be reused for 60 seconds for the same Homey, strategy
+and URL. Higher-priority routes can still be probed. `homey api diagnose` always probes live.
+USB detection and plain HTTP probes stay local to the command. Homey API requests still run
+every time and the CLI never replays a command after a transport failure.
+
+The CLI stores these entries in `api-cache.json` next to `settings.json`. Login and logout
+clear the cache. OAuth and `HOMEY_PAT` credentials use separate Homey sessions.
+
 ## Testing
 
 Run the hermetic test suite without a Homey, account credentials, network access, or Docker:

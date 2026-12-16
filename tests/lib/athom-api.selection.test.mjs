@@ -25,7 +25,9 @@ describe('AthomApi selected Homey persistence', () => {
 
     const result = await athomApi.getActiveHomey();
 
-    assert.deepStrictEqual(authenticate.mock.calls[0].arguments, [{ strategy: ['cloud', 'mdns'] }]);
+    assert.deepStrictEqual(authenticate.mock.calls[0].arguments, [
+      { discovery: athomApi.discovery, strategy: ['cloud', 'mdns'] },
+    ]);
     assert.strictEqual(result.__baseUrlPromise, undefined);
   });
 
@@ -119,6 +121,7 @@ describe('AthomApi selected Homey persistence', () => {
     assert.strictEqual(result, authenticatedApi);
     assert.deepStrictEqual(authenticateCalls, [
       {
+        discovery: athomApi.discovery,
         strategy: [
           HomeyAPI.DISCOVERY_STRATEGIES.LOCAL_SECURE,
           HomeyAPI.DISCOVERY_STRATEGIES.LOCAL,
@@ -182,7 +185,7 @@ describe('AthomApi selected Homey persistence', () => {
 
     assert.strictEqual(result, authenticatedApi);
     assert.deepStrictEqual(authenticateCalls, [
-      { strategy: [HomeyAPI.DISCOVERY_STRATEGIES.CLOUD] },
+      { discovery: athomApi.discovery, strategy: [HomeyAPI.DISCOVERY_STRATEGIES.CLOUD] },
     ]);
   });
 

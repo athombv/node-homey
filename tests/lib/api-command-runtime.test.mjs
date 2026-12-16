@@ -24,7 +24,7 @@ describe('ApiCommandRuntime createHomeyApiClient', () => {
     const result = await createHomeyApiClient({ homeyId: 'target-homey' });
 
     assert.deepStrictEqual(authenticate.mock.calls[0].arguments, [
-      { strategy: ['cloud', 'local', 'mdns'] },
+      { discovery: AthomApi.discovery, strategy: ['cloud', 'local', 'mdns'] },
     ]);
     assert.strictEqual(result.__baseUrlPromise, undefined);
   });
@@ -56,6 +56,7 @@ describe('ApiCommandRuntime createHomeyApiClient', () => {
     assert.strictEqual(result, authenticatedApi);
     assert.deepStrictEqual(authenticateCalls, [
       {
+        discovery: AthomApi.discovery,
         strategy: [
           HomeyAPI.DISCOVERY_STRATEGIES.LOCAL_SECURE,
           HomeyAPI.DISCOVERY_STRATEGIES.LOCAL,

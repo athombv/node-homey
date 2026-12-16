@@ -1,0 +1,291 @@
+import assert from 'node:assert/strict';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { beforeEach, test } from 'node:test';
+import { APIError, AthomCloudAPI, Util } from 'homey-api';
+
+import AthomApi from '../../lib/AthomApi.js';
+import AthomApiStorage from '../../lib/AthomApiStorage.js';
+import Settings from '../../services/Settings.js';
+import { createIsolatedHomeyHome, removeHomeyHome } from '../cli/helpers.mjs';
+
+let file;
+let lookup;
+let now;
+const user = {
+  _id: 'account',
+  devices: [{ _id: 'phone', token: 'device-secret' }],
+  roleIds: [],
+  homeys: [
+    {
+      _id: 'office',
+      token: 'device-secret',
+      platform: 'cloud',
+      apiVersion: 3,
+      remoteUrl: 'https://office.invalid',
+    },
+  ],
+};
+
+beforeEach((t) => {
+  const pat = process.env.HOMEY_PAT;
+  delete process.env.HOMEY_PAT;
+  const home = createIsolatedHomeyHome();
+  file = path.join(home, 'api-cache.json');
+  const settings = new Map([
+    [
+      'homeyApi',
+      {
+        token: { access_token: 'oauth-secret' },
+        'homey-office': { token: 'homey-secret', session: {} },
+      },
+    ],
+    ['activeHomey', { id: 'office' }],
+  ]);
+  t.mock.method(os, 'networkInterfaces', () => {
+    return {};
+  });
+  t.mock.method(Settings, 'getSettingsDirectory', () => {
+    return home;
+  });
+  t.mock.method(Settings, 'get', async (key) => {
+    return settings.get(key) ?? null;
+  });
+  t.mock.method(Settings, 'set', async (key, value) => {
+    settings.set(key, value);
+  });
+  now = Date.now();
+  t.mock.method(Date, 'now', () => {
+    return now;
+  });
+  lookup = t.mock.method(AthomCloudAPI.prototype, 'call', async ({ path }) => {
+    assert.equal(path, '/user/me');
+    return structuredClone(user);
+  });
+
+  t.after(() => {
+    if (pat === undefined) delete process.env.HOMEY_PAT;
+    else process.env.HOMEY_PAT = pat;
+    removeHomeyHome(home);
+  });
+});
+
+async function readCache() {
+  const json = await readFile(file, 'utf8');
+  assert.doesNotMatch(json, /oauth-secret|homey-secret|pat-secret|device-secret/);
+  return JSON.parse(json);
+}
+
+test('simultaneous cold lookups share a request and expire five minutes after the fetch', async () => {
+  const profiles = await Promise.all([new AthomApi().getProfile(), new AthomApi().getProfile()]);
+  for (const profile of profiles) {
+    assert.equal(profile.getFirstHomey().id, 'office');
+    assert.equal(typeof profile.getFirstHomey().authenticate, 'function');
+  }
+  assert.equal(lookup.mock.callCount(), 1);
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  await readCache();
+
+  now += 299_999;
+  await new AthomApi().getProfile();
+  assert.equal(lookup.mock.callCount(), 1);
+  now++;
+  await new AthomApi().getProfile();
+  assert.equal(lookup.mock.callCount(), 2);
+});
+
+test('429 reuses a recent profile and suppresses refreshes for one minute', async () => {
+  await new AthomApi().getProfile();
+  now += 300_000;
+  lookup.mock.mockImplementationOnce(async () => {
+    throw new APIError('Too many requests', 429);
+  });
+
+  assert.equal((await new AthomApi().getProfile()).id, 'account');
+  now += 59_999;
+  assert.equal((await new AthomApi().getProfile({ cache: false })).id, 'account');
+  assert.equal(lookup.mock.callCount(), 2);
+  now++;
+  await new AthomApi().getProfile();
+  assert.equal(lookup.mock.callCount(), 3);
+});
+
+test('a cold 429 also backs off and never returns another credential’s profile', async () => {
+  await new AthomApi().getProfile();
+  process.env.HOMEY_PAT = 'pat-secret';
+  lookup.mock.mockImplementationOnce(async () => {
+    throw new APIError('Too many requests', 429);
+  });
+
+  await assert.rejects(new AthomApi().getProfile(), { statusCode: 429 });
+  await assert.rejects(new AthomApi().getProfile(), { statusCode: 429 });
+  assert.equal(lookup.mock.callCount(), 2);
+  await readCache();
+});
+
+test('never uses an hour-old profile or masks a non-rate-limit error', async () => {
+  const api = new AthomApi();
+  await api.getProfile();
+  now += 3_600_000;
+  lookup.mock.mockImplementationOnce(async () => {
+    throw new APIError('Too many requests', 429);
+  });
+  await assert.rejects(api.getProfile(), { statusCode: 429 });
+  now += 60_000;
+  await api.getProfile();
+  lookup.mock.mockImplementationOnce(async () => {
+    throw new APIError('Unauthorized', 401);
+  });
+  await assert.rejects(api.getProfile({ cache: false }), { statusCode: 401 });
+  await new AthomApi().getProfile();
+  assert.equal(lookup.mock.callCount(), 5);
+});
+
+test('isolates OAuth and PAT profiles and Homey sessions even for a shared Homey', async () => {
+  await new AthomApi().getProfile();
+  process.env.HOMEY_PAT = 'pat-secret';
+  await new AthomApi().getProfile();
+  await new AthomApi().getProfile();
+  assert.equal(lookup.mock.callCount(), 2);
+  await readCache();
+
+  const storage = new AthomApiStorage('pat-secret');
+  assert.deepEqual(await storage.get(), {});
+  const session = { 'homey-office': { token: 'pat-session' } };
+  await storage.set(session);
+  assert.deepEqual(await new AthomApiStorage('pat-secret').get(), session);
+  assert.deepEqual(await new AthomApiStorage('other').get(), {});
+  assert.equal((await new AthomApiStorage().get())['homey-office'].token, 'homey-secret');
+
+  process.env.HOMEY_PAT = 'other';
+  await new AthomApi().getProfile();
+  assert.equal(lookup.mock.callCount(), 3);
+});
+
+test('logout prevents a pending lookup from restoring the profile', async () => {
+  const started = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  lookup.mock.mockImplementationOnce(() => {
+    started.resolve();
+    return response.promise;
+  });
+
+  const pending = new AthomApi().getProfile();
+  await started.promise;
+  await new AthomApi().logout();
+  response.resolve(user);
+  await pending;
+  const stored = await readCache();
+  assert.deepEqual(Object.keys(stored), ['generation']);
+  await assert.rejects(new AthomApi().getProfile(), /Please log in/);
+});
+
+test('a corrupt or unwritable cache cannot cause a failed command or duplicate request', async (t) => {
+  await writeFile(file, '{');
+  await new AthomApi().getProfile();
+  assert.equal((await readCache()).profile.user._id, 'account');
+
+  t.mock.method(console, 'warn', () => {});
+  const directory = path.join(path.dirname(file), 'readonly');
+  await mkdir(path.join(directory, 'api-cache.json'), { recursive: true });
+  t.mock.method(Settings, 'getSettingsDirectory', () => {
+    return directory;
+  });
+  assert.equal((await new AthomApi().getProfile()).id, 'account');
+  assert.equal(lookup.mock.callCount(), 2);
+});
+
+test('discovery expires from the original ping, evicts failed routes and never replays requests', async (t) => {
+  let pings = 0;
+  let writes = 0;
+  t.mock.method(Util, 'fetch', async (url) => {
+    if (url.includes('/system/ping')) {
+      pings++;
+      return Response.json(true, { headers: { 'X-Homey-Version': '1.0.0' } });
+    }
+    writes++;
+    throw new Error('Connection lost');
+  });
+
+  await new AthomApi().getActiveHomey();
+  now += 59_999;
+  await new AthomApi().getActiveHomey();
+  assert.equal(pings, 1);
+  now++;
+  const api = await new AthomApi().getActiveHomey();
+  assert.equal(pings, 2);
+  await assert.rejects(api.call({ method: 'post', path: '/example' }), /Connection lost/);
+  assert.equal(writes, 1);
+  await new AthomApi().getActiveHomey();
+  assert.equal(pings, 3);
+  assert.equal(lookup.mock.callCount(), 1);
+});
+
+test('metadata and failures from an older ping cannot overwrite a newer generation', async (t) => {
+  t.mock.method(Util, 'fetch', async (url) => {
+    if (url.includes('/system/ping')) {
+      return Response.json(true, { headers: { 'X-Homey-Version': '1.0.0' } });
+    }
+    if (url.endsWith('/failure')) throw new Error('Connection lost');
+    return new Response(null, { status: 204, headers: { 'X-Homey-Tier': 'premium' } });
+  });
+
+  const first = await new AthomApi().getActiveHomey();
+  const [original] = Object.values((await readCache()).routes);
+  now += 1_000;
+  await first.call({ method: 'get', path: '/example' });
+  const [updated] = Object.values((await readCache()).routes);
+  assert.equal(updated.expiresAt, original.expiresAt);
+  assert.equal(updated.result.homeyVersion, '1.0.0');
+  assert.equal(updated.result.homeyTier, 'premium');
+
+  const second = await new AthomApi().getActiveHomey();
+  await second.discoverBaseUrl();
+  await first.call({ method: 'get', path: '/example' });
+  await assert.rejects(first.call({ method: 'get', path: '/failure' }), /Connection lost/);
+  const [replacement] = Object.values((await readCache()).routes);
+  assert.notEqual(replacement.generation, original.generation);
+  assert.equal(replacement.result.homeyTier, null);
+});
+
+test('a changed Cloud URL requires a fresh ping and a failed ping is never saved', async (t) => {
+  const calls = [];
+  t.mock.method(Util, 'fetch', async (url) => {
+    calls.push(new URL(url).hostname);
+    if (calls.length === 2) throw new Error('offline');
+    return Response.json(true);
+  });
+
+  await new AthomApi().getActiveHomey();
+  lookup.mock.mockImplementationOnce(async () => {
+    const changed = structuredClone(user);
+    changed.homeys[0].remoteUrl = 'https://moved.invalid';
+    return changed;
+  });
+  const api = new AthomApi();
+  await api.getProfile({ cache: false });
+  await assert.rejects(api.getActiveHomey(), /offline/);
+  await new AthomApi().getActiveHomey();
+  assert.deepEqual(calls, ['office.invalid', 'moved.invalid', 'moved.invalid']);
+});
+
+test('plain HTTP discovery does not persist successful pings between commands', async (t) => {
+  lookup.mock.mockImplementationOnce(async () => {
+    const local = structuredClone(user);
+    Object.assign(local.homeys[0], {
+      platform: 'local',
+      softwareVersion: '13.0.0',
+      localUrl: 'http://office.invalid',
+    });
+    return local;
+  });
+  const ping = t.mock.method(Util, 'fetch', async () => {
+    return Response.json(true);
+  });
+
+  await new AthomApi().getActiveHomey();
+  await new AthomApi().getActiveHomey();
+  assert.equal(ping.mock.callCount(), 2);
+  assert.deepEqual((await readCache()).routes, {});
+});

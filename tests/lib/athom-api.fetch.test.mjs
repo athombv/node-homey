@@ -5,6 +5,16 @@ import { setImmediate } from 'node:timers/promises';
 
 import AthomApi from '../../lib/AthomApi.js';
 
+function mockProfile(athomApi, homeys) {
+  mock.method(athomApi, 'getProfile', async () => {
+    return {
+      getHomeys() {
+        return homeys;
+      },
+    };
+  });
+}
+
 afterEach(() => {
   mock.restoreAll();
 });
@@ -14,11 +24,7 @@ describe('AthomApi local discovery fetch behavior', () => {
     const athomApi = new AthomApi();
     const homeys = [{ id: 'homey-1', name: 'Homey One' }];
 
-    athomApi._user = {
-      getHomeys: async () => homeys,
-    };
-
-    mock.method(athomApi, '_initApi', async () => {});
+    mockProfile(athomApi, homeys);
     mock.method(os, 'networkInterfaces', () => ({
       en0: [{ address: '10.0.0.55' }],
       lo: [{ address: '127.0.0.1' }],
@@ -42,11 +48,7 @@ describe('AthomApi local discovery fetch behavior', () => {
     const athomApi = new AthomApi();
     const homeys = [{ id: 'homey-1', name: 'Homey One' }];
 
-    athomApi._user = {
-      getHomeys: async () => homeys,
-    };
-
-    mock.method(athomApi, '_initApi', async () => {});
+    mockProfile(athomApi, homeys);
     mock.method(os, 'networkInterfaces', () => ({
       en0: [{ address: '10.0.0.55' }],
     }));
@@ -65,11 +67,7 @@ describe('AthomApi local discovery fetch behavior', () => {
     const athomApi = new AthomApi();
     const homeys = [{ id: 'homey-1', name: 'Homey One' }];
 
-    athomApi._user = {
-      getHomeys: async () => homeys,
-    };
-
-    mock.method(athomApi, '_initApi', async () => {});
+    mockProfile(athomApi, homeys);
     mock.method(os, 'networkInterfaces', () => ({
       en0: [{ address: '10.211.55.2' }, { address: 'fe80::1' }],
       vnic1: [{ address: '10.211.55.3' }],
@@ -107,11 +105,7 @@ describe('AthomApi local discovery fetch behavior', () => {
     const athomApi = new AthomApi();
     const homeys = [{ id: 'homey-1', name: 'Homey One' }];
 
-    athomApi._user = {
-      getHomeys: async () => homeys,
-    };
-
-    mock.method(athomApi, '_initApi', async () => {});
+    mockProfile(athomApi, homeys);
     mock.method(os, 'networkInterfaces', () => ({
       en0: [{ address: '10.0.0.55' }],
     }));
