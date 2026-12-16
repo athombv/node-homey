@@ -163,6 +163,23 @@ test('isolates OAuth and PAT profiles and Homey sessions even for a shared Homey
   assert.equal(lookup.mock.callCount(), 3);
 });
 
+test('only SDK refreshes preserve the OAuth cache key across credential changes', async () => {
+  const storage = new AthomApiStorage();
+  const original = await storage.getAuthKey();
+  const session = await storage.get();
+
+  await storage.set({ ...session, token: { access_token: 'rotated' } });
+  assert.equal(await new AthomApiStorage().getAuthKey(), original);
+
+  await storage.set({ token: { access_token: 'new-login' } });
+  const newLogin = await storage.getAuthKey();
+  assert.notEqual(newLogin, original);
+
+  const previous = await storage.get();
+  await Settings.set('homeyApi', { ...previous, token: { access_token: 'unrelated' } });
+  assert.notEqual(await storage.getAuthKey(), newLogin);
+});
+
 test('logout prevents a pending lookup from restoring the profile', async () => {
   const started = Promise.withResolvers();
   const response = Promise.withResolvers();

@@ -35,8 +35,13 @@ credential. Without one, the command reports the rate limit.
 
 Successful HTTPS discovery pings can be reused for 60 seconds for the same Homey, strategy
 and URL. Higher-priority routes can still be probed. `homey api diagnose` always probes live.
-USB detection and plain HTTP probes stay local to the command. Homey API requests still run
-every time and the CLI never replays a command after a transport failure.
+Plain HTTP probes stay local to the command. Homey API requests still run every time and
+the CLI never replays a command after a transport failure.
+
+USB discovery is off by default. Pass `--usb` to enable it for one command, for example
+`homey list --usb` or `homey app run --usb`. To enable it for a shell session, set
+`HOMEY_USB=1`. Use `--no-usb` to override that setting. Enabling discovery keeps the usual
+network fallback when no matching USB connection is found.
 
 The CLI stores these entries in `api-cache.json` next to `settings.json`. Login and logout
 clear the cache. OAuth and `HOMEY_PAT` credentials use separate Homey sessions.

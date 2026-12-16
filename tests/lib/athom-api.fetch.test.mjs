@@ -20,10 +20,23 @@ afterEach(() => {
 });
 
 describe('AthomApi local discovery fetch behavior', () => {
+  it('skips interface enumeration and ignores stale USB addresses by default', async () => {
+    const athomApi = new AthomApi();
+    mockProfile(athomApi, [{ id: 'homey-1', usb: '10.0.0.1' }]);
+    const interfaces = mock.method(os, 'networkInterfaces', () => {
+      return {};
+    });
+
+    const [homey] = await athomApi.getHomeys();
+    assert.strictEqual(interfaces.mock.callCount(), 0);
+    assert.strictEqual(homey.usb, undefined);
+  });
+
   it('sets usb address when local ping returns a matching Homey id', async () => {
     const athomApi = new AthomApi();
     const homeys = [{ id: 'homey-1', name: 'Homey One' }];
 
+    athomApi.usbDiscovery = true;
     mockProfile(athomApi, homeys);
     mock.method(os, 'networkInterfaces', () => ({
       en0: [{ address: '10.0.0.55' }],
@@ -39,7 +52,7 @@ describe('AthomApi local discovery fetch behavior', () => {
       };
     });
 
-    const result = await athomApi.getHomeys({ cache: false, local: true });
+    const result = await athomApi.getHomeys({ cache: false });
 
     assert.strictEqual(result[0].usb, '10.0.0.1');
   });
@@ -48,6 +61,7 @@ describe('AthomApi local discovery fetch behavior', () => {
     const athomApi = new AthomApi();
     const homeys = [{ id: 'homey-1', name: 'Homey One' }];
 
+    athomApi.usbDiscovery = true;
     mockProfile(athomApi, homeys);
     mock.method(os, 'networkInterfaces', () => ({
       en0: [{ address: '10.0.0.55' }],
@@ -58,7 +72,7 @@ describe('AthomApi local discovery fetch behavior', () => {
       },
     }));
 
-    const result = await athomApi.getHomeys({ cache: false, local: true });
+    const result = await athomApi.getHomeys({ cache: false });
 
     assert.strictEqual(result[0].usb, undefined);
   });
@@ -67,6 +81,7 @@ describe('AthomApi local discovery fetch behavior', () => {
     const athomApi = new AthomApi();
     const homeys = [{ id: 'homey-1', name: 'Homey One' }];
 
+    athomApi.usbDiscovery = true;
     mockProfile(athomApi, homeys);
     mock.method(os, 'networkInterfaces', () => ({
       en0: [{ address: '10.211.55.2' }, { address: 'fe80::1' }],
@@ -83,7 +98,7 @@ describe('AthomApi local discovery fetch behavior', () => {
       (url) => new Promise((resolve) => inflight.push({ url, resolve })),
     );
 
-    const pending = athomApi.getHomeys({ cache: false, local: true });
+    const pending = athomApi.getHomeys({ cache: false });
     await setImmediate();
 
     try {
@@ -105,6 +120,7 @@ describe('AthomApi local discovery fetch behavior', () => {
     const athomApi = new AthomApi();
     const homeys = [{ id: 'homey-1', name: 'Homey One' }];
 
+    athomApi.usbDiscovery = true;
     mockProfile(athomApi, homeys);
     mock.method(os, 'networkInterfaces', () => ({
       en0: [{ address: '10.0.0.55' }],
@@ -113,7 +129,7 @@ describe('AthomApi local discovery fetch behavior', () => {
       throw new Error('timeout');
     });
 
-    const result = await athomApi.getHomeys({ cache: false, local: true });
+    const result = await athomApi.getHomeys({ cache: false });
 
     assert.deepStrictEqual(result, homeys);
     assert.strictEqual(result[0].usb, undefined);

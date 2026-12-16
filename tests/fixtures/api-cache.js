@@ -7,14 +7,28 @@ const { Util } = require('homey-api');
 
 // Run the actual CLI and SDK in separate processes, replacing only network I/O.
 os.networkInterfaces = () => {
-  return {};
+  return { usb: [{ address: '10.0.0.2' }] };
 };
 
-Util.fetch = async (url) => {
+globalThis.fetch = async (url) => {
+  const { pathname } = new URL(url);
+  appendFileSync(path.join(process.env.HOMEY_HOME, 'requests'), pathname + '\n');
+  return new Response(null, { headers: { 'X-Homey-Id': 'office' } });
+};
+
+Util.fetch = async (url, options) => {
   const { pathname } = new URL(url);
   appendFileSync(path.join(process.env.HOMEY_HOME, 'requests'), pathname + '\n');
 
+  if (pathname.endsWith('/oauth2/token')) {
+    return Response.json({ access_token: 'renewed', refresh_token: 'rotated' });
+  }
+
   if (pathname.endsWith('/user/me')) {
+    if (options.headers.Authorization === 'Bearer expired') {
+      return Response.json({ error: 'invalid_token' }, { status: 401 });
+    }
+
     return Response.json({
       _id: 'account',
       firstname: 'Ada',
