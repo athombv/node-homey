@@ -1,4 +1,5 @@
 import assert from 'node:assert';
+import { createRequire } from 'node:module';
 import { describe, it } from 'node:test';
 
 import {
@@ -9,6 +10,10 @@ import {
   isAvailabilitySupportedByPlatform,
   mergeHomeyApiSpecifications,
 } from '../../lib/api/ApiCommandDefinition.mjs';
+
+const require = createRequire(import.meta.url);
+const metadata = require('../../assets/api-scopes.json');
+const pkg = require('../../package.json');
 
 describe('ApiCommandDefinition', () => {
   it('merges Local and Cloud specifications with Local precedence', () => {
@@ -78,6 +83,20 @@ describe('ApiCommandDefinition', () => {
     assert.strictEqual(manager.operations.ping.availability, HOMEY_API_AVAILABILITY.BOTH);
     assert.strictEqual(manager.operations.reboot.availability, HOMEY_API_AVAILABILITY.LOCAL);
     assert.strictEqual(manager.operations.delete.availability, HOMEY_API_AVAILABILITY.CLOUD);
+  });
+
+  it('uses public scopes from the pinned SDK release', () => {
+    assert.equal(metadata.version, pkg.dependencies['homey-api']);
+  });
+
+  it('keeps private SDK operations out of generated commands', () => {
+    const system = getHomeyManagerDefinition('system');
+    const ids = system.operations.map((operation) => {
+      return operation.id;
+    });
+
+    assert.ok(ids.includes('ping'));
+    assert.ok(!ids.includes('startProfile'));
   });
 
   it('marks known whitelisted operations with platform availability', () => {
