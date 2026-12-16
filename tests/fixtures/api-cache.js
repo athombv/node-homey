@@ -51,6 +51,10 @@ Util.fetch = async (url, options) => {
     return Response.json(true, { headers: { 'X-Homey-Id': 'office' } });
   }
 
+  if (pathname === '/api/manager/geolocation/option/location' && options.method === 'PUT') {
+    return Response.json(JSON.parse(options.body));
+  }
+
   if (pathname === '/api/example') return Response.json({ live: true });
 
   throw new Error('Unexpected request to ' + pathname);

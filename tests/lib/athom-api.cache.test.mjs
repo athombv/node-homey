@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -38,10 +39,12 @@ const user = {
 beforeEach((t) => {
   const pat = process.env.HOMEY_PAT;
   delete process.env.HOMEY_PAT;
+  const tokenHash = createHash('sha256').update('oauth-secret').digest('hex');
   const home = createIsolatedHomeyHome({
     activeHomey: { id: 'office' },
     homeyApi: {
       token: { access_token: 'oauth-secret' },
+      cacheSession: { key: tokenHash, tokenHash },
       'homey-office': { token: 'homey-secret', session: {} },
     },
   });
@@ -299,7 +302,7 @@ test('plain HTTP discovery does not persist successful pings between commands', 
     return local;
   });
   const ping = t.mock.method(Util, 'fetch', async () => {
-    return Response.json(true);
+    return Response.json(true, { headers: { 'X-Homey-ID': 'office' } });
   });
 
   await new AthomApi().getActiveHomey();
@@ -401,7 +404,7 @@ test('a queued command uses the rotated token saved by a separate CLI process', 
 });
 
 test('exhausting the refresh lock retries never triggers another lookup', async (t) => {
-  t.mock.method(lockfile, 'lock', async () => {
+  t.mock.method(Settings, 'lock', async () => {
     throw Object.assign(new Error('busy'), { code: 'ELOCKED' });
   });
   await assert.rejects(new AthomApi().getProfile(), /still refreshing/);
@@ -413,4 +416,117 @@ test('concurrent settings updates preserve other keys and private file permissio
   assert.equal(await Settings.get('other'), true);
   assert.deepEqual(await Settings.get('homeyApi'), {});
   assert.equal((await stat(Settings.getSettingsPath())).mode & 0o777, 0o600);
+});
+
+test('unmarked legacy Homey sessions never follow a replaced Cloud login', async () => {
+  const legacy = await Settings.get('homeyApi');
+  delete legacy.cacheSession;
+  await Settings.set('homeyApi', legacy);
+  const first = await new AthomApiStorage().get();
+  assert.equal(first.token.access_token, 'oauth-secret');
+  assert.equal(first['homey-office'], undefined);
+  await Settings.set('homeyApi', { ...legacy, token: { access_token: 'second-login' } });
+  const second = await new AthomApiStorage().get();
+  assert.notEqual(first.cacheSession.key, second.cacheSession.key);
+  assert.equal(second['homey-office'], undefined);
+});
+
+test('a late PAT session write cannot undo logout or a new login', async () => {
+  const old = new AthomApiStorage('pat-secret');
+  await old.getAuthKey();
+  const session = { 'homey-office': { token: 'pat-session' } };
+  await new AthomApi().logout();
+  await assert.rejects(old.set(session), /account changed/);
+  const current = new AthomApiStorage('pat-secret');
+  assert.deepEqual(await current.get(), {});
+  await current.set(session);
+  await AthomApiStorage.clearPatSessions();
+  await assert.rejects(current.set(session), /account changed/);
+  assert.deepEqual(await new AthomApiStorage('pat-secret').get(), {});
+});
+
+test('non-profile requests sharing an expired grant exchange it once', async (t) => {
+  await Settings.set('homeyApi', { token: { access_token: 'expired', refresh_token: 'initial' } });
+  const clients = [new AthomApi(), new AthomApi()];
+  for (const client of clients) await client.getProfile();
+  lookup.mock.restore();
+  let refreshes = 0;
+  let expired = 0;
+  const ready = Promise.withResolvers();
+  t.mock.method(Util, 'fetch', async (url, options) => {
+    if (url.endsWith('/oauth2/token')) {
+      refreshes++;
+      return Response.json({ access_token: 'fresh', refresh_token: 'rotated' });
+    }
+    assert.equal(new URL(url).pathname, '/delegation/token');
+    if (options.headers.Authorization === 'Bearer expired') {
+      expired++;
+      if (expired === 2) ready.resolve();
+      await ready.promise;
+      return Response.json({ error: 'invalid_token' }, { status: 401 });
+    }
+    assert.equal(options.headers.Authorization, 'Bearer fresh');
+    return Response.json('delegated');
+  });
+  const requests = clients.map((client) => {
+    return client.createDelegationToken({ audience: 'homey', homeyId: 'office' });
+  });
+  assert.deepEqual(await Promise.all(requests), ['delegated', 'delegated']);
+  assert.equal(refreshes, 1);
+  assert.equal((await Settings.get('homeyApi')).token.access_token, 'fresh');
+});
+
+test('account discovery rejects a cached LAN address returning an unrelated web page', async (t) => {
+  lookup.mock.mockImplementationOnce(async () => {
+    const local = structuredClone(user);
+    Object.assign(local.homeys[0], {
+      platform: 'local',
+      softwareVersion: '13.0.0',
+      localUrl: 'http://old.invalid',
+    });
+    return local;
+  });
+  await new AthomApi().getHomeys();
+  const request = t.mock.method(Util, 'fetch', async () => {
+    return new Response('Welcome');
+  });
+  await assert.rejects(new AthomApi().getActiveHomey(), /offline/);
+  assert.equal(request.mock.callCount(), 1);
+  const [url, options] = request.mock.calls[0].arguments;
+  assert.equal(new URL(url).pathname, '/api/manager/system/ping');
+  assert.equal(new Headers(options.headers).has('authorization'), false);
+});
+
+test('permanent filesystem errors skip retries on a warm cache', async (t) => {
+  await new AthomApi().getProfile();
+  const lock = t.mock.method(lockfile, 'lock', async (name, options) => {
+    if (options.retries) throw new Error('Unexpected lock retries');
+    throw Object.assign(new Error('read only'), { code: 'EROFS' });
+  });
+  t.mock.method(console, 'warn', () => {});
+  assert.equal((await new AthomApi().getProfile()).id, 'account');
+  assert.equal(lock.mock.callCount(), 1);
+  assert.equal(lock.mock.calls[0].arguments[1].retries, undefined);
+  assert.equal(lookup.mock.callCount(), 1);
+});
+
+test('malformed settings are reset by explicit logout only', async () => {
+  const settings = Settings.getSettingsPath();
+  await writeFile(settings, '{');
+  await assert.rejects(new AthomApi().getProfile(), /homey logout/);
+  await assert.rejects(Settings.set('unrelated', true), /homey logout/);
+  assert.equal(await readFile(settings, 'utf8'), '{');
+  const result = runHomey(['logout'], path.dirname(file));
+  assertSuccess(result, 'logout');
+  assert.match(result.stderr, /Resetting malformed/);
+  assert.deepEqual(await Settings.get('homeyApi'), {});
+  assert.equal(await Settings.get('activeHomey'), null);
+});
+
+test('logout reports an inaccessible settings file without printing success', async () => {
+  const home = path.join(path.dirname(file), 'inaccessible');
+  await mkdir(path.join(home, 'settings.json'), { recursive: true });
+  const result = runHomey(['logout'], home);
+  assert.equal(result.status, 1);
+  assert.doesNotMatch(result.stdout + result.stderr, /now logged out/);
 });

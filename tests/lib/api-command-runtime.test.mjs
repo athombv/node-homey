@@ -201,8 +201,13 @@ describe('ApiCommandRuntime diagnoseHomeyStrategies', () => {
     assert.deepStrictEqual(report.preferredStrategyIds, ['cloud', 'local']);
     assert.deepStrictEqual(report.attemptedStrategyIds, ['cloud', 'local']);
     assert.deepStrictEqual(
-      authenticate.mock.calls.map((call) => call.arguments),
-      [[{ strategy: ['cloud'] }], [{ strategy: ['local'] }]],
+      authenticate.mock.calls.map((call) => {
+        const [{ strategy, discovery }] = call.arguments;
+        assert.equal(discovery.requireHttpHomeyId, true);
+        assert.notEqual(discovery, AthomApi.discovery);
+        return strategy;
+      }),
+      [['cloud'], ['local']],
     );
   });
 

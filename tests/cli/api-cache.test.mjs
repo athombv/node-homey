@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -5,10 +6,12 @@ import { test } from 'node:test';
 import { assertSuccess, createIsolatedHomeyHome, removeHomeyHome, runHomey } from './helpers.mjs';
 
 function createFixture(t, { token = { access_token: 'oauth-secret' }, usb = '' } = {}) {
+  const tokenHash = createHash('sha256').update(token.access_token).digest('hex');
   const home = createIsolatedHomeyHome({
     activeHomey: { id: 'office' },
     homeyApi: {
       token,
+      cacheSession: { key: tokenHash, tokenHash },
       'homey-office': { token: 'homey-secret', session: {} },
     },
   });
@@ -86,5 +89,21 @@ test('USB discovery is opt-in and explicit flags override HOMEY_USB', (t) => {
       return pathname === '/api/manager/webserver/ping';
     });
     assert.equal(probes.length, usb === '1' ? 2 : 1);
+  }
+});
+
+test('the generated location command sends JSON objects and null through the SDK', (t) => {
+  const { run } = createFixture(t);
+  const target = ['--token', 'fixture', '--address', 'http://office.invalid'];
+  for (const value of [null, { latitude: 0, longitude: 0 }]) {
+    const body = run(
+      'api',
+      'geolocation',
+      'set-option-location',
+      ...target,
+      '--value',
+      JSON.stringify(value),
+    );
+    assert.deepEqual(body, { value });
   }
 });
