@@ -142,12 +142,8 @@ jobs:
         id: slack_release
         env:
           GH_TOKEN: ${{ github.token }}
-          PACKAGE_NAME: ${{ steps.package.outputs.name }}
-          PACKAGE_VERSION: ${{ steps.package.outputs.version }}
           SLACK_CHANNEL_ID: ${{ vars.SLACK_DEVELOPMENT_NOTIFICATIONS_CHANNEL_ID }}
           RELEASE_TAG: v${{ steps.package.outputs.version }}
-          REPOSITORY: ${{ github.repository }}
-          REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
           SLACK_TOKEN: ${{ secrets.SLACK_HOMEY_GITHUB_APP }}
         run: |
           set -euo pipefail
@@ -163,96 +159,11 @@ jobs:
             exit 1
           fi
 
-          RELEASE_JSON_PATH="$RUNNER_TEMP/github-release.json"
           SLACK_PAYLOAD_PATH="$RUNNER_TEMP/slack-release-notification.json"
-          gh release view "$RELEASE_TAG" --json author,body,url > "$RELEASE_JSON_PATH"
-
-          export RELEASE_JSON_PATH SLACK_CHANNEL_ID SLACK_PAYLOAD_PATH
-          node --input-type=module <<'NODE'
-          import { readFileSync, writeFileSync } from 'node:fs';
-
-          function truncateMarkdown(markdown, releaseUrl) {
-            const maxMarkdownLength = 11_500;
-            if (markdown.length <= maxMarkdownLength) {
-              return markdown;
-            }
-
-            const suffix = `\n\n_[Changelog truncated. View the complete release notes](${releaseUrl})._`;
-            const maxContentLength = maxMarkdownLength - suffix.length;
-            let splitAt = markdown.lastIndexOf('\n', maxContentLength);
-            if (splitAt < maxContentLength / 2) {
-              splitAt = maxContentLength;
-            }
-
-            return `${markdown.slice(0, splitAt).trimEnd()}${suffix}`;
-          }
-
-          const release = JSON.parse(readFileSync(process.env.RELEASE_JSON_PATH, 'utf8'));
-          const packageVersion = process.env.PACKAGE_VERSION;
-          const packageName = process.env.PACKAGE_NAME;
-          const npmUrl = `https://www.npmjs.com/package/${packageName}/v/${packageVersion}`;
-          const releaseAuthor = release.author?.login || process.env.GITHUB_ACTOR;
-          const releaseAuthorUrl = `https://github.com/${releaseAuthor}`;
-          const repository = process.env.REPOSITORY;
-          const repositoryUrl = process.env.REPOSITORY_URL;
-          const githubNotes = release.body?.trim() || 'No release notes were provided.';
-          const slackNotes = githubNotes.replace(/^\*\*Full Changelog\*\*:/m, '**Full diff**:');
-          const notes = truncateMarkdown(slackNotes, release.url);
-
-          const payload = {
-            channel: process.env.SLACK_CHANNEL_ID,
-            text: `${repository}: ${packageName}@${packageVersion} was published to npm. ${release.url}`,
-            blocks: [
-              {
-                type: 'header',
-                text: {
-                  type: 'plain_text',
-                  text: `🚀 Homey CLI v${packageVersion} released`,
-                  emoji: true,
-                },
-              },
-              {
-                type: 'context',
-                elements: [
-                  {
-                    type: 'mrkdwn',
-                    text: `<${repositoryUrl}|${repository}>  •  <${npmUrl}|${packageName}@${packageVersion}>  •  Published by <${releaseAuthorUrl}|@${releaseAuthor}>`,
-                  },
-                ],
-              },
-              { type: 'divider' },
-              {
-                type: 'markdown',
-                text: notes,
-              },
-              { type: 'divider' },
-              {
-                type: 'section',
-                text: {
-                  type: 'mrkdwn',
-                  text: `*Install*\n\`\`\`npm install --global ${packageName}@${packageVersion}\`\`\``,
-                },
-              },
-              {
-                type: 'actions',
-                elements: [
-                  {
-                    type: 'button',
-                    text: { type: 'plain_text', text: 'GitHub Release' },
-                    url: release.url,
-                  },
-                  {
-                    type: 'button',
-                    text: { type: 'plain_text', text: 'View on npm' },
-                    url: npmUrl,
-                  },
-                ],
-              },
-            ],
-          };
-
-          writeFileSync(process.env.SLACK_PAYLOAD_PATH, JSON.stringify(payload));
-          NODE
+          unset SLACK_TOKEN
+          gh release view "$RELEASE_TAG" --json author,body,tagName,url |
+            env -u GH_TOKEN node .github/slack/release.mjs |
+            jq -e --arg channel "$SLACK_CHANNEL_ID" '.channel = $channel' > "$SLACK_PAYLOAD_PATH"
 
           echo "payload_path=$SLACK_PAYLOAD_PATH" >> "$GITHUB_OUTPUT"
 

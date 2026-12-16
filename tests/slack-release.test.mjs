@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+
+import { render } from '../.github/slack/release.mjs';
+
+const root = new URL('../', import.meta.url);
+const fixture = readFileSync(new URL('.github/slack/fixtures/standard.json', root), 'utf8');
+const release = JSON.parse(fixture);
+
+test('local previews label the same Homey CLI release as the publish workflow', () => {
+  function runRenderer(env) {
+    const output = execFileSync(process.execPath, ['.github/slack/release.mjs'], {
+      cwd: root,
+      encoding: 'utf8',
+      env,
+      input: fixture,
+    });
+    return JSON.parse(output);
+  }
+
+  const production = runRenderer({});
+  const preview = runRenderer({ SLACK_IS_PREVIEW: 'true' });
+  const version = release.tagName.slice(1);
+  const npmUrl = `https://www.npmjs.com/package/homey/v/${version}`;
+
+  assert.equal(production.channel, undefined);
+  assert.equal(preview.channel, undefined);
+  assert.equal(
+    production.text,
+    `athombv/node-homey: homey@${version} was published to npm. ${release.url}`,
+  );
+  assert.match(preview.text, /^\[TEST\]/);
+  assert.equal(production.blocks[0].text.text, `🚀 Homey CLI v${version} released`);
+  assert.equal(preview.blocks[0].text.text, `🧪 Preview: Homey CLI v${version} released`);
+  assert.deepEqual(preview.blocks.slice(1), production.blocks.slice(1));
+
+  const [, context, , notes, , install, actions] = production.blocks;
+  assert.ok(context.elements[0].text.includes(`@${release.author.login}`));
+  assert.match(notes.text, /\*\*Full diff\*\*:/);
+  assert.ok(install.text.text.includes(`npm install --global homey@${version}`));
+  assert.equal(actions.elements[0].url, release.url);
+  assert.equal(actions.elements[1].url, npmUrl);
+});
+
+test('empty notes and missing authors fall back to the default text and GitHub actor', () => {
+  const { blocks } = render({ ...release, author: null, body: '  ' }, { actor: 'maintainer' });
+
+  assert.ok(blocks[1].elements[0].text.includes('<https://github.com/maintainer|@maintainer>'));
+  assert.equal(blocks[3].text, 'No release notes were provided.');
+});
+
+test('oversized changelogs link back to the complete release within the markdown limit', () => {
+  const { blocks } = render({ ...release, body: 'line\n'.repeat(3000) });
+  const notes = blocks[3].text;
+
+  assert.ok(notes.length <= 11_500);
+  assert.match(notes, /Changelog truncated/);
+  assert.ok(notes.includes(release.url));
+});
