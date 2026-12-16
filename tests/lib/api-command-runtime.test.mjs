@@ -125,6 +125,31 @@ describe('ApiCommandRuntime createHomeyApiClient', () => {
     assert.strictEqual(await result.baseUrl, 'https://192.168.1.20');
   });
 
+  it('checks a plain HTTP address before using a token resolved by Homey ID', async () => {
+    mock.method(AthomApi, 'getHomey', async () => {
+      return { id: 'target-homey', localUrl: 'http://old.invalid' };
+    });
+    const options = { token: 'secret', homeyId: 'target-homey' };
+    const ping = mock.method(globalThis, 'fetch', async (url, init) => {
+      assert.equal(new URL(url).pathname, '/api/manager/system/ping');
+      assert.equal(new Headers(init.headers).has('authorization'), false);
+      assert.equal(init.redirect, 'error');
+      return Response.json(true, { headers: { 'X-Homey-ID': 'other-homey' } });
+    });
+    await assert.rejects(createHomeyApiClient(options), /verify/);
+    ping.mock.mockImplementationOnce(async () => {
+      return Response.json(true);
+    });
+    await assert.rejects(createHomeyApiClient(options), /verify/);
+    ping.mock.mockImplementationOnce(async () => {
+      return Response.json(true, { headers: { 'X-Homey-ID': 'target-homey' } });
+    });
+    const client = await createHomeyApiClient(options);
+    assert.equal(await client.baseUrl, 'http://old.invalid');
+    await createHomeyApiClient({ token: 'secret', address: 'http://explicit.invalid' });
+    assert.equal(ping.mock.callCount(), 3);
+  });
+
   it('rejects token mode when neither address nor homey id is provided', async () => {
     await assert.rejects(
       () => createHomeyApiClient({ token: 'abc' }),

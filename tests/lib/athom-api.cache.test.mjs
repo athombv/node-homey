@@ -2,13 +2,20 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { beforeEach, test } from 'node:test';
 import { APIError, AthomCloudAPI, Util } from 'homey-api';
+import lockfile from 'proper-lockfile';
 
 import AthomApi from '../../lib/AthomApi.js';
 import AthomApiStorage from '../../lib/AthomApiStorage.js';
 import Settings from '../../services/Settings.js';
-import { createIsolatedHomeyHome, removeHomeyHome } from '../cli/helpers.mjs';
+import {
+  assertSuccess,
+  createIsolatedHomeyHome,
+  removeHomeyHome,
+  runHomey,
+} from '../cli/helpers.mjs';
 
 let file;
 let lookup;
@@ -31,29 +38,19 @@ const user = {
 beforeEach((t) => {
   const pat = process.env.HOMEY_PAT;
   delete process.env.HOMEY_PAT;
-  const home = createIsolatedHomeyHome();
+  const home = createIsolatedHomeyHome({
+    activeHomey: { id: 'office' },
+    homeyApi: {
+      token: { access_token: 'oauth-secret' },
+      'homey-office': { token: 'homey-secret', session: {} },
+    },
+  });
   file = path.join(home, 'api-cache.json');
-  const settings = new Map([
-    [
-      'homeyApi',
-      {
-        token: { access_token: 'oauth-secret' },
-        'homey-office': { token: 'homey-secret', session: {} },
-      },
-    ],
-    ['activeHomey', { id: 'office' }],
-  ]);
   t.mock.method(os, 'networkInterfaces', () => {
     return {};
   });
   t.mock.method(Settings, 'getSettingsDirectory', () => {
     return home;
-  });
-  t.mock.method(Settings, 'get', async (key) => {
-    return settings.get(key) ?? null;
-  });
-  t.mock.method(Settings, 'set', async (key, value) => {
-    settings.set(key, value);
   });
   now = Date.now();
   t.mock.method(Date, 'now', () => {
@@ -176,8 +173,11 @@ test('only SDK refreshes preserve the OAuth cache key across credential changes'
   assert.notEqual(newLogin, original);
 
   const previous = await storage.get();
+  previous['homey-office'] = { token: 'previous-account', session: {} };
   await Settings.set('homeyApi', { ...previous, token: { access_token: 'unrelated' } });
-  assert.notEqual(await storage.getAuthKey(), newLogin);
+  const replacement = new AthomApiStorage();
+  assert.notEqual(await replacement.getAuthKey(), newLogin);
+  assert.equal((await replacement.get())['homey-office'], undefined);
 });
 
 test('logout prevents a pending lookup from restoring the profile', async () => {
@@ -209,6 +209,7 @@ test('a corrupt or unwritable cache cannot cause a failed command or duplicate r
   t.mock.method(Settings, 'getSettingsDirectory', () => {
     return directory;
   });
+  await Settings.set('homeyApi', { token: { access_token: 'oauth-secret' } });
   assert.equal((await new AthomApi().getProfile()).id, 'account');
   assert.equal(lookup.mock.callCount(), 2);
 });
@@ -305,4 +306,111 @@ test('plain HTTP discovery does not persist successful pings between commands', 
   await new AthomApi().getActiveHomey();
   assert.equal(ping.mock.callCount(), 2);
   assert.deepEqual((await readCache()).routes, {});
+});
+
+test('slow concurrent cold lookups wait for the first profile', async () => {
+  lookup.mock.mockImplementationOnce(async () => {
+    await delay(1900);
+    return structuredClone(user);
+  });
+  await Promise.all([new AthomApi().getProfile(), new AthomApi().getProfile()]);
+  assert.equal(lookup.mock.callCount(), 1);
+});
+
+test('a different credential cannot erase a pending cooldown', async () => {
+  process.env.HOMEY_PAT = 'pat-secret';
+  lookup.mock.mockImplementationOnce(async () => {
+    throw new APIError('Too many requests', 429);
+  });
+  await assert.rejects(new AthomApi().getProfile(), { statusCode: 429 });
+  delete process.env.HOMEY_PAT;
+  await new AthomApi().getProfile();
+  process.env.HOMEY_PAT = 'pat-secret';
+  await assert.rejects(new AthomApi().getProfile({ cache: false }), { statusCode: 429 });
+  assert.equal(lookup.mock.callCount(), 2);
+  now += 60_000;
+  await new AthomApi().getProfile();
+  assert.equal(lookup.mock.callCount(), 3);
+});
+
+test('a queued profile lookup cannot restore a logged-out session', async (t) => {
+  const waiting = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const lock = lockfile.lock;
+  t.mock.method(lockfile, 'lock', async (name, options) => {
+    if (name.endsWith('.refresh')) {
+      waiting.resolve();
+      await resume.promise;
+    }
+    return await lock(name, options);
+  });
+  const pending = new AthomApi().getProfile();
+  await waiting.promise;
+  const logout = runHomey(['logout'], path.dirname(file));
+  resume.resolve();
+  assertSuccess(logout, 'logout');
+  await assert.rejects(pending, /account changed|log in/i);
+  assert.equal(lookup.mock.callCount(), 0);
+  assert.deepEqual(Object.keys(await readCache()), ['generation']);
+});
+
+test('outdated refresh results cannot overwrite a newer rotation or logout', async () => {
+  const first = new AthomApiStorage();
+  const second = new AthomApiStorage();
+  const session = await first.get();
+  await second.get();
+  await first.set({ ...session, token: { access_token: 'renewed' } });
+  await assert.rejects(second.set({}), /account changed/i);
+  await assert.rejects(
+    second.set({ ...session, token: { access_token: 'late' } }),
+    /account changed/i,
+  );
+  assert.equal((await first.get()).token.access_token, 'renewed');
+  await new AthomApi().logout();
+  await assert.rejects(
+    first.set({ ...session, token: { access_token: 'late' } }),
+    /account changed/i,
+  );
+  assert.deepEqual(await new AthomApiStorage().get(), {});
+});
+
+test('a queued command uses the rotated token saved by a separate CLI process', async (t) => {
+  await Settings.set('homeyApi', { token: { access_token: 'expired', refresh_token: 'initial' } });
+  const lock = lockfile.lock;
+  t.mock.method(lockfile, 'lock', async (name, options) => {
+    if (name.endsWith('.refresh')) {
+      const result = runHomey(['whoami', '--json'], path.dirname(file), {
+        env: { HOMEY_PAT: '', NODE_OPTIONS: '--require=./tests/fixtures/api-cache.js' },
+      });
+      assertSuccess(result, 'whoami');
+      Date.now.mock.restore();
+    }
+    return await lock(name, options);
+  });
+
+  lookup.mock.restore();
+  const request = t.mock.method(Util, 'fetch', async (url, options) => {
+    assert.equal(new URL(url).pathname, '/delegation/token');
+    assert.equal(options.headers.Authorization, 'Bearer renewed');
+    return Response.json('delegated');
+  });
+  const api = new AthomApi();
+  await api.getProfile();
+  await api.createDelegationToken({ audience: 'homey', homeyId: 'office' });
+  assert.equal(request.mock.callCount(), 1);
+});
+
+test('exhausting the refresh lock retries never triggers another lookup', async (t) => {
+  t.mock.method(lockfile, 'lock', async () => {
+    throw Object.assign(new Error('busy'), { code: 'ELOCKED' });
+  });
+  await assert.rejects(new AthomApi().getProfile(), /still refreshing/);
+  assert.equal(lookup.mock.callCount(), 0);
+});
+
+test('concurrent settings updates preserve other keys and private file permissions', async () => {
+  await Promise.all([Settings.set('other', true), Settings.set('homeyApi', {})]);
+  assert.equal(await Settings.get('other'), true);
+  assert.deepEqual(await Settings.get('homeyApi'), {});
+  assert.equal((await stat(Settings.getSettingsPath())).mode & 0o777, 0o600);
 });
