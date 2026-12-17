@@ -223,7 +223,9 @@ test('discovery expires from the original ping, evicts failed routes and never r
   t.mock.method(Util, 'fetch', async (url) => {
     if (url.includes('/system/ping')) {
       pings++;
-      return Response.json(true, { headers: { 'X-Homey-Version': '1.0.0' } });
+      return Response.json(true, {
+        headers: { 'X-Homey-ID': 'office', 'X-Homey-Version': '1.0.0' },
+      });
     }
     writes++;
     throw new Error('Connection lost');
@@ -246,7 +248,9 @@ test('discovery expires from the original ping, evicts failed routes and never r
 test('metadata and failures from an older ping cannot overwrite a newer generation', async (t) => {
   t.mock.method(Util, 'fetch', async (url) => {
     if (url.includes('/system/ping')) {
-      return Response.json(true, { headers: { 'X-Homey-Version': '1.0.0' } });
+      return Response.json(true, {
+        headers: { 'X-Homey-ID': 'office', 'X-Homey-Version': '1.0.0' },
+      });
     }
     if (url.endsWith('/failure')) throw new Error('Connection lost');
     return new Response(null, { status: 204, headers: { 'X-Homey-Tier': 'premium' } });
@@ -275,7 +279,7 @@ test('a changed Cloud URL requires a fresh ping and a failed ping is never saved
   t.mock.method(Util, 'fetch', async (url) => {
     calls.push(new URL(url).hostname);
     if (calls.length === 2) throw new Error('offline');
-    return Response.json(true);
+    return Response.json(true, { headers: { 'X-Homey-ID': 'office' } });
   });
 
   await new AthomApi().getActiveHomey();
@@ -289,6 +293,22 @@ test('a changed Cloud URL requires a fresh ping and a failed ping is never saved
   await assert.rejects(api.getActiveHomey(), /offline/);
   await new AthomApi().getActiveHomey();
   assert.deepEqual(calls, ['office.invalid', 'moved.invalid', 'moved.invalid']);
+});
+
+test('a Cloud ping without a Homey ID is rejected and never cached', async (t) => {
+  const ping = t.mock.method(Util, 'fetch', async () => {
+    return Response.json(true);
+  });
+
+  await assert.rejects(new AthomApi().getActiveHomey(), /offline/);
+  assert.deepEqual((await readCache()).routes, {});
+
+  ping.mock.mockImplementation(async () => {
+    return Response.json(true, { headers: { 'X-Homey-ID': 'office' } });
+  });
+  await new AthomApi().getActiveHomey();
+  await new AthomApi().getActiveHomey();
+  assert.equal(ping.mock.callCount(), 2);
 });
 
 test('plain HTTP discovery does not persist successful pings between commands', async (t) => {

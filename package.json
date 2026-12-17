@@ -44,7 +44,7 @@
     "filesize": "^6.4.0",
     "fs-extra": "^10.1.0",
     "get-port": "^7.2.0",
-    "homey-api": "4.0.0-beta.11",
+    "homey-api": "4.0.0-beta.12",
     "homey-lib": "^2.54.0",
     "ignore-walk": "^3.0.3",
     "inquirer": "8.1.2",
