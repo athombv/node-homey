@@ -39,10 +39,10 @@ and URL. Higher-priority routes can still be probed. `homey api diagnose` always
 Plain HTTP probes stay local to the command. Homey API requests still run every time and
 the CLI never replays a command after a transport failure.
 
-For account commands and `--token --homey-id`, the CLI checks plain HTTP LAN addresses
-with a live ping and requires a matching Homey ID before sending credentials. If the check
-fails after an address change, run `homey list --refresh`. An explicit `--token --address`
-uses the address you provided directly.
+Account commands verify the Homey ID on discovery pings. With `--token --homey-id`,
+the CLI checks the resolved HTTP or HTTPS LAN address with a live ping before sending
+the token. If the check fails after an address change, run `homey list --refresh`.
+An explicit `--token --address` uses the address you provided directly.
 
 USB discovery is off by default. Pass `--usb` to enable it for one command, for example
 `homey list --usb` or `homey app run --usb`. To enable it for a shell session, set
@@ -52,15 +52,21 @@ network fallback when no matching USB connection is found.
 The CLI stores these entries in `api-cache.json` next to `settings.json`. Login and logout
 clear the cache. OAuth and `HOMEY_PAT` credentials use separate Homey sessions. On upgrade,
 the CLI renews older Homey sessions whose owner cannot be verified. Concurrent commands
-share OAuth refreshes. If settings contain malformed JSON, `homey logout` resets the
+share OAuth refreshes and save Homey sessions under a settings lock. If the cache
+cannot be cleared, logout reports the failure. Run `homey logout` again after restoring
+write access. If settings contain malformed JSON, `homey logout` resets the
 unreadable file. Run `homey login` and select your Homey again afterwards.
 
 ## API command compatibility
 
 Use `homey app run` to upload an app. The generated API commands omit the multipart
 Devkit upload. The `--value` option for `homey api geolocation set-option-location`
-accepts a JSON object, an `@file` containing JSON, or `null`. Legacy weather and energy
-commands remain available for Homeys that support those endpoints.
+accepts a JSON object, an `@file` containing JSON, or `null`. For
+`homey api energy set-option-solar-top-daily-peaks-w`, pass an array of up to five
+entries such as `--value '[{"date":"2026-07-12","watts":1300}]'` or clear it
+with `--value null`. For string-valued capabilities, `--value null` preserves the
+literal text `null`. Legacy weather and energy commands remain available for
+Homeys that support those endpoints.
 
 ## Testing
 

@@ -107,3 +107,33 @@ test('the generated location command sends JSON objects and null through the SDK
     assert.deepEqual(body, { value });
   }
 });
+
+test('solar peaks accept a list or null and string capabilities keep literal null text', (t) => {
+  const { run } = createFixture(t);
+  const target = ['--token', 'fixture', '--address', 'http://office.invalid'];
+  for (const value of [null, [], [{ date: '2026-07-12', watts: 1300 }]]) {
+    const body = run(
+      'api',
+      'energy',
+      'set-option-solar-top-daily-peaks-w',
+      ...target,
+      '--value',
+      JSON.stringify(value),
+    );
+    assert.deepEqual(body, { value });
+  }
+
+  const body = run(
+    'api',
+    'devices',
+    'set-capability-value',
+    ...target,
+    '--device-id',
+    'one',
+    '--capability-id',
+    'note',
+    '--value',
+    'null',
+  );
+  assert.equal(body.value, 'null');
+});

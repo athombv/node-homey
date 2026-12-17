@@ -51,7 +51,12 @@ Util.fetch = async (url, options) => {
     return Response.json(true, { headers: { 'X-Homey-Id': 'office' } });
   }
 
-  if (pathname === '/api/manager/geolocation/option/location' && options.method === 'PUT') {
+  const echoPaths = [
+    '/api/manager/geolocation/option/location',
+    '/api/manager/energy/option/solarTopDailyPeaksW',
+    '/api/manager/devices/device/one/capability/note',
+  ];
+  if (echoPaths.includes(pathname) && options.method === 'PUT') {
     return Response.json(JSON.parse(options.body));
   }
 

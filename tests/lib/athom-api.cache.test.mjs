@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { beforeEach, test } from 'node:test';
-import { APIError, AthomCloudAPI, Util } from 'homey-api';
+import { APIError, AthomCloudAPI, HomeyAPIV3Local, Util } from 'homey-api';
 import lockfile from 'proper-lockfile';
 
 import AthomApi from '../../lib/AthomApi.js';
@@ -463,6 +463,112 @@ test('a late PAT session write cannot undo logout or a new login', async () => {
   await AthomApiStorage.clearPatSessions();
   await assert.rejects(current.set(session), /account changed/);
   assert.deepEqual(await new AthomApiStorage('pat-secret').get(), {});
+});
+
+test('a later SDK read adopts a rotation between profile lookup and delegation', async (t) => {
+  await Settings.set('homeyApi', { token: { access_token: 'expired', refresh_token: 'initial' } });
+  const first = new AthomApi();
+  const second = new AthomApi();
+  await first.getProfile();
+  await second.getProfile();
+  lookup.mock.restore();
+
+  const requests = [];
+  t.mock.method(Util, 'fetch', async (url, options) => {
+    const pathname = new URL(url).pathname;
+    requests.push(pathname);
+    if (pathname === '/oauth2/token') {
+      return Response.json({ access_token: 'renewed', refresh_token: 'rotated' });
+    }
+    assert.equal(pathname, '/delegation/token');
+    if (options.headers.Authorization === 'Bearer expired') {
+      return Response.json({ error: 'invalid_token' }, { status: 401 });
+    }
+    assert.equal(options.headers.Authorization, 'Bearer renewed');
+    return Response.json('delegated');
+  });
+
+  const args = { audience: 'homey', homeyId: 'office' };
+  await first.createDelegationToken(args);
+  assert.equal(await second.createDelegationToken(args), 'delegated');
+  assert.deepEqual(requests, [
+    '/delegation/token',
+    '/oauth2/token',
+    '/delegation/token',
+    '/delegation/token',
+  ]);
+
+  await Settings.set('homeyApi', { token: { access_token: 'different-login' } });
+  await assert.rejects(second.getProfile(), /account changed/);
+});
+
+for (const mode of ['OAuth', 'PAT']) {
+  test(`simultaneous ${mode} SDK updates retain both Homey sessions`, async () => {
+    const pat = mode === 'PAT' ? 'pat-secret' : undefined;
+    const writes = ['one', 'two'].map((id) => {
+      const api = new AthomCloudAPI({
+        clientId: 'client',
+        clientSecret: 'fixture',
+        store: new AthomApiStorage(pat),
+      });
+      const homey = new HomeyAPIV3Local({ api, properties: { id }, strategy: [] });
+      return homey.__setStore({ token: id, session: { id } });
+    });
+    await Promise.all(writes);
+
+    const saved = await new AthomApiStorage(pat).get();
+    assert.equal(saved['homey-one'].session.id, 'one');
+    assert.equal(saved['homey-two'].session.id, 'two');
+    if (!pat) assert.equal(saved['homey-office'].token, 'homey-secret');
+  });
+}
+
+test('a pending session update keeps a concurrent OAuth rotation and rejects a different login', async () => {
+  const storage = new AthomApiStorage();
+  const rotating = new AthomApiStorage();
+  await storage.get();
+  const session = await rotating.get();
+  await rotating.set({ ...session, token: { access_token: 'newer' } });
+
+  const patch = (current) => {
+    return { ...current, 'homey-second': { token: 'second' } };
+  };
+  await storage.updateStore(patch);
+  const saved = await storage.get();
+  assert.equal(saved.token.access_token, 'newer');
+  assert.equal(saved['homey-second'].token, 'second');
+
+  await rotating.set({ token: { access_token: 'replacement' } });
+  await assert.rejects(storage.updateStore(patch), /account changed/);
+  assert.equal((await rotating.get())['homey-second'], undefined);
+});
+
+test('logout waits for a busy cache before reporting success', async () => {
+  await new AthomApi().getProfile();
+  const release = await Settings.lock(file);
+  const unlock = delay(1650).then(async () => {
+    await release();
+  });
+
+  await Promise.all([new AthomApi().logout(), unlock]);
+  assert.deepEqual(Object.keys(await readCache()), ['generation']);
+});
+
+test('a failed cache clear reports an error and invalidates the PAT profile', async (t) => {
+  process.env.HOMEY_PAT = 'fixture';
+  await new AthomApi().getProfile();
+  const lock = Settings.lock.bind(Settings);
+  const locks = t.mock.method(Settings, 'lock', async (name, options) => {
+    if (name === file) throw Object.assign(new Error('locked'), { code: 'ELOCKED' });
+    return await lock(name, options);
+  });
+
+  await assert.rejects(new AthomApi().logout(), /Could not clear the Homey API cache/);
+  assert.equal(await Settings.get('activeHomey'), null);
+  locks.mock.restore();
+
+  await new AthomApi().getProfile();
+  assert.equal(lookup.mock.callCount(), 2);
 });
 
 test('non-profile requests sharing an expired grant exchange it once', async (t) => {
