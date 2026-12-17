@@ -656,3 +656,82 @@ test('logout reports an inaccessible settings file without printing success', as
   assert.equal(result.status, 1);
   assert.doesNotMatch(result.stdout + result.stderr, /now logged out/);
 });
+
+function mockInvalidGrant(t) {
+  lookup.mock.restore();
+
+  const requests = [];
+  t.mock.method(Util, 'fetch', async (url) => {
+    const { pathname } = new URL(url);
+    requests.push(pathname);
+    if (pathname === '/oauth2/token') {
+      return Response.json({ error: 'invalid_grant' }, { status: 400 });
+    }
+    return Response.json({ error: 'invalid_token' }, { status: 401 });
+  });
+  return requests;
+}
+
+test('an invalid OAuth grant preserves a PAT cooldown while clearing the expired profile', async (t) => {
+  await Settings.set('homeyApi', { token: { access_token: 'expired', refresh_token: 'initial' } });
+  process.env.HOMEY_PAT = 'pat-secret';
+  lookup.mock.mockImplementationOnce(async () => {
+    throw new APIError('Too many requests', 429);
+  });
+  await assert.rejects(new AthomApi().getProfile(), { statusCode: 429 });
+  delete process.env.HOMEY_PAT;
+  await new AthomApi().getProfile();
+  const requests = mockInvalidGrant(t);
+  await assert.rejects(new AthomApi().getProfile({ cache: false }), /Session expired/);
+  assert.equal((await readCache()).profile, undefined);
+
+  process.env.HOMEY_PAT = 'pat-secret';
+  await assert.rejects(new AthomApi().getProfile({ cache: false }), { statusCode: 429 });
+  assert.deepEqual(requests, ['/user/me', '/oauth2/token']);
+});
+
+test('a failed OAuth delegation cannot evict the active PAT profile or cooldown', async (t) => {
+  await Settings.set('homeyApi', { token: { access_token: 'expired', refresh_token: 'initial' } });
+  const oauth = new AthomApi();
+  await oauth.getProfile();
+  process.env.HOMEY_PAT = 'pat-secret';
+  await new AthomApi().getProfile();
+  lookup.mock.mockImplementationOnce(async () => {
+    throw new APIError('Too many requests', 429);
+  });
+  await new AthomApi().getProfile({ cache: false });
+  const requests = mockInvalidGrant(t);
+  const delegation = oauth.createDelegationToken({ audience: 'homey', homeyId: 'office' });
+  await assert.rejects(delegation, /Session expired/);
+  const profile = await new AthomApi().getProfile({ cache: false });
+  assert.equal(profile.id, 'account');
+  assert.deepEqual(requests, ['/delegation/token', '/oauth2/token']);
+});
+
+test('account discovery verifies a saved HTTPS address before reusing a Homey session', async (t) => {
+  lookup.mock.mockImplementationOnce(async () => {
+    const local = structuredClone(user);
+    Object.assign(local.homeys[0], {
+      platform: 'local',
+      softwareVersion: '13.0.0',
+      localUrlSecure: 'https://office.invalid',
+    });
+    return local;
+  });
+
+  let owner = 'office';
+  const calls = [];
+  t.mock.method(Util, 'fetch', async (url, options) => {
+    calls.push([new URL(url).pathname, new Headers(options.headers).has('authorization')]);
+    return Response.json(true, { headers: { 'X-Homey-ID': owner } });
+  });
+  const first = await new AthomApi().getActiveHomey();
+  first.destroy();
+  owner = 'another';
+  await assert.rejects(new AthomApi().getActiveHomey(), /offline/);
+  assert.deepEqual(calls, [
+    ['/api/manager/system/ping', false],
+    ['/api/manager/system/ping', false],
+  ]);
+  assert.deepEqual((await readCache()).routes, {});
+});

@@ -1,8 +1,10 @@
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { promisify } from 'node:util';
 import { assertSuccess, createIsolatedHomeyHome, removeHomeyHome, runHomey } from './helpers.mjs';
 
 function createFixture(t, { token = { access_token: 'oauth-secret' }, usb = '' } = {}) {
@@ -137,3 +139,51 @@ test('solar peaks accept a list or null and string capabilities keep literal nul
   );
   assert.equal(body.value, 'null');
 });
+
+for (const mode of ['OAuth', 'PAT']) {
+  test(`three concurrent ${mode} commands share one cold Homey login`, async (t) => {
+    const home = createIsolatedHomeyHome({
+      activeHomey: { id: 'office' },
+      homeyApi: {
+        token: { access_token: 'oauth-secret' },
+        'homey-office': { token: 'legacy', session: {} },
+      },
+    });
+    t.after(() => {
+      removeHomeyHome(home);
+    });
+
+    const run = promisify(execFile);
+    const args = ['bin/homey.mjs', 'api', 'raw', '--path', '/api/example', '--json'];
+    const env = {
+      ...process.env,
+      HOMEY_HOME: home,
+      HOMEY_PAT: mode === 'PAT' ? 'pat-secret' : '',
+      HOMEY_SKIP_STARTUP_NOTIFIERS: '1',
+      NO_UPDATE_NOTIFIER: '1',
+      NODE_OPTIONS: '--require=./tests/fixtures/api-cache.js',
+    };
+    const commands = Array.from({ length: 3 }, () => {
+      return run(process.execPath, args, { env });
+    });
+    const results = await Promise.all(commands);
+    for (const { stdout } of results) assert.deepEqual(JSON.parse(stdout), { live: true });
+
+    const requests = readFileSync(path.join(home, 'requests'), 'utf8').trim().split('\n');
+    for (const path of [
+      '/user/me',
+      '/delegation/token',
+      '/api/manager/users/login',
+      '/api/manager/sessions/session/me',
+    ]) {
+      const calls = requests.filter((request) => {
+        return request === path;
+      });
+      assert.equal(calls.length, 1, path);
+    }
+    const reads = requests.filter((request) => {
+      return request === '/api/example';
+    });
+    assert.equal(reads.length, 3);
+  });
+}

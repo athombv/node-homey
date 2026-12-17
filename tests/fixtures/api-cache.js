@@ -3,6 +3,7 @@
 const { appendFileSync } = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
 const { Util } = require('homey-api');
 
 // Run the actual CLI and SDK in separate processes, replacing only network I/O.
@@ -50,6 +51,14 @@ Util.fetch = async (url, options) => {
   if (pathname === '/api/manager/system/ping') {
     return Response.json(true, { headers: { 'X-Homey-Id': 'office' } });
   }
+
+  if (pathname === '/delegation/token') {
+    // Let competing processes observe a cold session before the first login completes.
+    await delay(250);
+    return Response.json('delegated');
+  }
+  if (pathname === '/api/manager/users/login') return Response.json('renewed-session');
+  if (pathname === '/api/manager/sessions/session/me') return Response.json({ id: 'session' });
 
   const echoPaths = [
     '/api/manager/geolocation/option/location',

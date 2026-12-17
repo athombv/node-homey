@@ -31,13 +31,14 @@ homey whoami --refresh
 
 If Cloud returns HTTP 429 for the profile, the CLI waits one minute before trying again, even
 with `--refresh`. Switching between OAuth and a personal access token preserves each
-credential's cooldown. During that minute it can use a profile less than an hour old for the same
-credential. Without one, the command reports the rate limit.
+credential's cooldown, even if the OAuth login expires. During that minute the CLI can use a
+profile less than an hour old for the same credential. Without one, it reports the rate limit.
 
-Successful HTTPS discovery pings can be reused for 60 seconds for the same Homey, strategy
-and URL. Higher-priority routes can still be probed. `homey api diagnose` always probes live.
-Plain HTTP probes stay local to the command. Homey API requests still run every time and
-the CLI never replays a command after a transport failure.
+The CLI can reuse a successful HTTPS Cloud ping for 60 seconds for the same Homey and URL.
+It verifies local and forwarded addresses with a live ping on each discovery. A recent successful
+HTTPS route is checked before starting lower-priority probes. `homey api diagnose` always
+probes live. Concurrent commands share a Homey login for the same credential and Homey.
+API operations still run every time. The CLI never replays a command after a transport failure.
 
 Account commands verify the Homey ID on discovery pings. With `--token --homey-id`,
 the CLI checks the resolved HTTP or HTTPS LAN address with a live ping before sending
