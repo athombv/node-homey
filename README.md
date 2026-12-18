@@ -33,6 +33,7 @@ If Cloud returns HTTP 429 for the profile, the CLI waits one minute before tryin
 with `--refresh`. Switching between OAuth and a personal access token preserves each
 credential's cooldown, even if the OAuth login expires. During that minute the CLI can use a
 profile less than an hour old for the same credential. Without one, it reports the rate limit.
+A failed lookup with a different credential preserves the cached profile and connection routes.
 
 The CLI can reuse a successful HTTPS Cloud ping for 60 seconds for the same Homey and URL.
 It verifies local and forwarded addresses with a live ping on each discovery. A recent successful
@@ -70,8 +71,14 @@ for all operations. Availability depends on the Homey's software version.
 
 For `homey api portal create-and-upload-diagnostic-report`, `--timeout` sets the HTTP
 request timeout. Use `--report-timeout` to include the optional timeout in the report request.
-For boolean settings such as automatic backups and automatic updates, pass
-`--value true` or `--value false`. The CLI rejects other values before sending the request.
+Required boolean parameters accept only `true` or `false`, including `--value`, `--required`
+and `--enabled`. Optional switches such as `--reboot` can still be used on their own.
+Numeric parameters reject empty or whitespace-only values. To clear a forwarded port,
+pass `--value 0` explicitly.
+
+Use `--firmware-version` for `homey api devices get-device-firmware-details` and
+`homey api devices start-device-firmware-update`. The version is required for details
+and optional when starting an update. Use `homey --version` to print the CLI version.
 
 Use `homey app run` to upload an app. The generated API commands omit the multipart
 Devkit upload. The `--value` option for `homey api geolocation set-option-location`

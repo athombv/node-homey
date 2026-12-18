@@ -133,6 +133,36 @@ test('a cold 429 also backs off and never returns another credential’s profile
   await readCache();
 });
 
+for (const status of [401, 403, 429]) {
+  test(`a PAT lookup returning ${status} preserves the OAuth fallback and route during cooldown`, async (t) => {
+    const ping = t.mock.method(Util, 'fetch', async (url) => {
+      assert.equal(new URL(url).pathname, '/api/manager/system/ping');
+      return Response.json(true, { headers: { 'X-Homey-ID': 'office' } });
+    });
+    await new AthomApi().getActiveHomey();
+    lookup.mock.mockImplementationOnce(async () => {
+      throw new APIError('Too many requests', 429);
+    });
+    await new AthomApi().getProfile({ cache: false });
+
+    process.env.HOMEY_PAT = 'pat-secret';
+    lookup.mock.mockImplementationOnce(async () => {
+      throw new APIError('PAT lookup failed', status);
+    });
+    await assert.rejects(new AthomApi().getProfile(), { statusCode: status });
+    if (status === 429) {
+      await assert.rejects(new AthomApi().getProfile({ cache: false }), { statusCode: 429 });
+    }
+
+    delete process.env.HOMEY_PAT;
+    const profile = await new AthomApi().getProfile({ cache: false });
+    assert.equal(profile.id, 'account');
+    await new AthomApi().getActiveHomey();
+    assert.equal(lookup.mock.callCount(), 3);
+    assert.equal(ping.mock.callCount(), 1);
+  });
+}
+
 test('never uses an hour-old profile or masks a non-rate-limit error', async () => {
   const api = new AthomApi();
   await api.getProfile();

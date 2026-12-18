@@ -97,6 +97,73 @@ test('boolean settings reject invalid values before issuing any request', (t) =>
   assert.equal(requests().length, 3);
 });
 
+test('required booleans validate PIN and debug flags before sending a request', (t) => {
+  const { execute, run, requests } = createFixture(t);
+  const target = ['--token', 'fixture', '--address', 'http://office.invalid'];
+  const pin = [
+    'api',
+    'devices',
+    'set-device-external-service-pin-required',
+    '--id',
+    'one',
+    '--service',
+    'googleAssistant',
+    ...target,
+  ];
+  const debug = ['api', 'ble', 'set-debug', ...target];
+
+  for (const args of [
+    [...pin, '--required=1'],
+    [...pin, '--required'],
+    [...debug, '--enabled=foo'],
+  ]) {
+    const result = execute(...args);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Choices: "true", "false"/);
+  }
+
+  assert.deepEqual(run(...pin, '--required=true'), { service: 'googleAssistant', required: true });
+  assert.deepEqual(run(...debug, '--enabled', 'false'), { enabled: false });
+  assert.equal(requests().length, 2);
+});
+
+test('blank numeric inputs fail before dispatch while an explicit zero remains valid', (t) => {
+  const { execute, run, requests } = createFixture(t);
+  const port = [
+    'api',
+    'system',
+    'set-option-forwarded-port',
+    '--token',
+    'fixture',
+    '--address',
+    'http://office.invalid',
+  ];
+  for (const args of [['--value='], ['--value', ''], ['--value', '  ']]) {
+    const result = execute(...port, ...args);
+    assert.equal(result.status, 1);
+    assert.match(JSON.parse(result.stdout).error, /Invalid number value for --value/);
+  }
+
+  assert.deepEqual(run(...port, '--value=0'), { value: 0 });
+  assert.deepEqual(run(...port, '--value', '8443'), { value: 8443 });
+  assert.equal(requests().length, 2);
+});
+
+test('firmware commands send the requested version through the SDK', (t) => {
+  const { execute, run, requests } = createFixture(t);
+  const target = ['--id', 'one', '--token', 'fixture', '--address', 'http://office.invalid'];
+  const details = ['api', 'devices', 'get-device-firmware-details', ...target];
+  const update = ['api', 'devices', 'start-device-firmware-update', ...target];
+
+  assert.equal(execute(...details).status, 1);
+  assert.equal(execute(...update, '--version', '1.2.3').status, 1);
+  assert.equal(execute(...update, '--firmware-version').status, 1);
+  assert.deepEqual(run(...details, '--firmware-version', '1.2.3'), { version: '1.2.3' });
+  assert.deepEqual(run(...update, '--firmware-version=1.2.3'), { version: '1.2.3' });
+  assert.deepEqual(run(...update), {});
+  assert.equal(requests().length, 3);
+});
+
 test('Portal sends a report timeout only when specified independently of the HTTP timeout', (t) => {
   const { run } = createFixture(t);
   const args = ['api', 'portal', 'create-and-upload-diagnostic-report', '--device-id', 'fixture'];

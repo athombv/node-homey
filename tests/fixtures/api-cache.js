@@ -57,6 +57,12 @@ Util.fetch = async (url, options, timeout) => {
   if (pathname === '/api/manager/portal/fixture/diagnostic-report' && options.method === 'POST') {
     return Response.json({ body: JSON.parse(options.body), timeout });
   }
+  if (pathname === '/api/manager/devices/device/one/firmware/details' && options.method === 'GET') {
+    return Response.json({ version: new URL(url).searchParams.get('version') });
+  }
+  if (pathname === '/api/manager/devices/device/one/firmware/start' && options.method === 'POST') {
+    return Response.json(JSON.parse(options.body));
+  }
 
   if (pathname === '/delegation/token') {
     // Let competing processes observe a cold session before the first login completes.
@@ -70,6 +76,9 @@ Util.fetch = async (url, options, timeout) => {
     '/api/manager/backup/option/automaticBackupsEnabled',
     '/api/manager/updates/option/autoupdate',
     '/api/manager/google-assistant/option/enabled',
+    '/api/manager/devices/device/one/external-service-pin',
+    '/api/manager/ble/debug',
+    '/api/manager/system/option/forwardedPort',
     '/api/manager/geolocation/option/location',
     '/api/manager/energy/option/solarTopDailyPeaksW',
     '/api/manager/devices/device/one/capability/note',
