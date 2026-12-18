@@ -17,7 +17,7 @@ globalThis.fetch = async (url) => {
   return new Response(null, { headers: { 'X-Homey-Id': 'office' } });
 };
 
-Util.fetch = async (url, options) => {
+Util.fetch = async (url, options, timeout) => {
   const { pathname } = new URL(url);
   appendFileSync(path.join(process.env.HOMEY_HOME, 'requests'), pathname + '\n');
 
@@ -54,6 +54,9 @@ Util.fetch = async (url, options) => {
 
   if (pathname === '/api/manager/schedules/schedule') return Response.json({});
   if (pathname === '/api/manager/portal/state') return Response.json({ paired: false });
+  if (pathname === '/api/manager/portal/fixture/diagnostic-report' && options.method === 'POST') {
+    return Response.json({ body: JSON.parse(options.body), timeout });
+  }
 
   if (pathname === '/delegation/token') {
     // Let competing processes observe a cold session before the first login completes.
@@ -64,6 +67,9 @@ Util.fetch = async (url, options) => {
   if (pathname === '/api/manager/sessions/session/me') return Response.json({ id: 'session' });
 
   const echoPaths = [
+    '/api/manager/backup/option/automaticBackupsEnabled',
+    '/api/manager/updates/option/autoupdate',
+    '/api/manager/google-assistant/option/enabled',
     '/api/manager/geolocation/option/location',
     '/api/manager/energy/option/solarTopDailyPeaksW',
     '/api/manager/devices/device/one/capability/note',

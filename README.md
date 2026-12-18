@@ -58,13 +58,20 @@ cannot be cleared, logout reports the failure. Run `homey logout` again after re
 write access. If settings contain malformed JSON, `homey logout` resets the
 unreadable file. Run `homey login` and select your Homey again afterwards.
 If `settings.json` is a symbolic link, the CLI locks and updates the target file.
-If the target is missing, writes fail and the link stays intact.
+Links to the same target share one cache and rate-limit cooldown. The cache lives
+beside the target. For a custom filename such as `account.json`, the cache is
+`account.json.api-cache.json`. If the target is missing, writes fail and the link stays intact.
 
 ## API command compatibility
 
 Use `homey api schedules get-schedules` to list schedules and `homey api portal get-state`
 to read Portal status. Run `homey api schedules --help` or `homey api portal --help`
 for all operations. Availability depends on the Homey's software version.
+
+For `homey api portal create-and-upload-diagnostic-report`, `--timeout` sets the HTTP
+request timeout. Use `--report-timeout` to include the optional timeout in the report request.
+For boolean settings such as automatic backups and automatic updates, pass
+`--value true` or `--value false`. The CLI rejects other values before sending the request.
 
 Use `homey app run` to upload an app. The generated API commands omit the multipart
 Devkit upload. The `--value` option for `homey api geolocation set-option-location`

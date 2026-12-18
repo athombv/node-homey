@@ -21,15 +21,18 @@ function createFixture(t, { token = { access_token: 'oauth-secret' }, usb = '' }
     removeHomeyHome(home);
   });
 
-  function run(...args) {
-    const result = runHomey([...args, '--json'], home, {
+  function execute(...args) {
+    return runHomey([...args, '--json'], home, {
       env: {
         HOMEY_PAT: '',
         HOMEY_USB: usb,
         NODE_OPTIONS: '--require=./tests/fixtures/api-cache.js',
       },
     });
+  }
 
+  function run(...args) {
+    const result = execute(...args);
     assertSuccess(result, args.join(' '));
     return JSON.parse(result.stdout);
   }
@@ -38,7 +41,7 @@ function createFixture(t, { token = { access_token: 'oauth-secret' }, usb = '' }
     return readFileSync(path.join(home, 'requests'), 'utf8').trim().split('\n');
   }
 
-  return { run, requests };
+  return { run, execute, requests };
 }
 
 test('separate CLI processes reuse the profile and ping while requests and diagnostics stay live', (t) => {
@@ -69,6 +72,39 @@ test('generated Schedules and Portal commands reach the SDK on the selected Home
     '/api/manager/schedules/schedule',
     '/api/manager/portal/state',
   ]);
+});
+
+test('boolean settings reject invalid values before issuing any request', (t) => {
+  const { execute, run, requests } = createFixture(t);
+  const target = ['--token', 'fixture', '--address', 'http://office.invalid'];
+  const backup = ['api', 'backup', 'set-option-automatic-backups-enabled', ...target];
+  const updates = ['api', 'updates', 'set-option-autoupdate', ...target];
+  const assistant = ['api', 'google-assistant', 'set-option-enabled', ...target];
+
+  for (const args of [
+    [...backup, '--value=1'],
+    [...updates, '--value=foo'],
+    [...assistant, '--value', '0'],
+  ]) {
+    const result = execute(...args);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Choices: "true", "false"/);
+  }
+
+  assert.deepEqual(run(...backup, '--value=true'), { value: true });
+  assert.deepEqual(run(...updates, '--value', 'false'), { value: false });
+  assert.deepEqual(run(...assistant, '--value', 'true'), { value: true });
+  assert.equal(requests().length, 3);
+});
+
+test('Portal sends a report timeout only when specified independently of the HTTP timeout', (t) => {
+  const { run } = createFixture(t);
+  const args = ['api', 'portal', 'create-and-upload-diagnostic-report', '--device-id', 'fixture'];
+  assert.deepEqual(run(...args), { body: {}, timeout: 30000 });
+  assert.deepEqual(run(...args, '--timeout', '9000', '--report-timeout', '4000'), {
+    body: { timeout: 4000 },
+    timeout: 9000,
+  });
 });
 
 test('OAuth rotation during a profile fetch keeps the next command on the cached route', (t) => {

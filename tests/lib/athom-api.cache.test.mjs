@@ -477,6 +477,37 @@ test('settings writes and logout follow the same symlink target and locks', asyn
   assert.equal(shared.unrelated, true);
   assert.equal(shared.homeyApi.token, undefined);
   assert.equal((await stat(target)).mode & 0o777, 0o600);
+  const cache = JSON.parse(await readFile(target + '.api-cache.json', 'utf8'));
+  assert.deepEqual(Object.keys(cache), ['generation']);
+  await assert.rejects(stat(file), { code: 'ENOENT' });
+});
+
+test('settings aliases share the profile, refresh lock, cooldown and logout', async (t) => {
+  const settings = Settings.getSettingsPath();
+  const alias = path.join(path.dirname(settings), 'alias');
+  await mkdir(alias);
+  await symlink(settings, path.join(alias, 'settings.json'));
+  const lock = t.mock.method(Settings, 'lock');
+
+  await new AthomApi().getProfile();
+  lookup.mock.mockImplementationOnce(async () => {
+    throw new APIError('Too many requests', 429);
+  });
+  await new AthomApi().getProfile({ cache: false });
+
+  Settings.getSettingsDirectory.mock.mockImplementation(() => {
+    return alias;
+  });
+  const profile = await new AthomApi().getProfile({ cache: false });
+  assert.equal(profile.id, 'account');
+  assert.equal(lookup.mock.callCount(), 2);
+  const refreshLocks = lock.mock.calls.filter((call) => {
+    return call.arguments[0] === file + '.refresh';
+  });
+  assert.equal(refreshLocks.length, 3);
+
+  await new AthomApi().logout();
+  assert.deepEqual(Object.keys(await readCache()), ['generation']);
 });
 
 test('a dangling settings link is never silently replaced', async () => {
@@ -720,6 +751,25 @@ function mockInvalidGrant(t) {
   });
   return requests;
 }
+
+test('a delayed invalid grant callback preserves a newer login and Homey selection', async (t) => {
+  await Settings.set('homeyApi', { token: { access_token: 'expired', refresh_token: 'initial' } });
+  const oauth = new AthomApi();
+  const onInvalid = oauth._onInvalidRefreshToken.bind(oauth);
+  t.mock.method(oauth, '_onInvalidRefreshToken', async () => {
+    // The SDK has removed the expired grant. Another CLI can now log in and select a Homey.
+    assert.equal(await Settings.get('activeHomey'), null);
+    await new AthomApiStorage().set({ token: { access_token: 'replacement' } });
+    await new AthomApi().setActiveHomey({ id: 'new-homey' });
+    await onInvalid();
+  });
+  mockInvalidGrant(t);
+
+  const delegation = oauth.createDelegationToken({ audience: 'homey', homeyId: 'office' });
+  await assert.rejects(delegation, /Session expired/);
+  assert.equal((await Settings.get('homeyApi')).token.access_token, 'replacement');
+  assert.equal((await Settings.get('activeHomey')).id, 'new-homey');
+});
 
 test('an invalid OAuth grant preserves a PAT cooldown while clearing the expired profile', async (t) => {
   await Settings.set('homeyApi', { token: { access_token: 'expired', refresh_token: 'initial' } });
