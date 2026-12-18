@@ -26,6 +26,27 @@ published stable GitHub Release, matches the contents and version on `production
 `latest` version. This prevents a later release from entering an older, still-open production pull
 request or bypassing a deleted draft.
 
+## Preview Slack notifications locally
+
+The publish workflow and local previews use the same [message layout](.github/slack/release.mjs).
+With Node.js 24 and GitHub CLI signed in to an account with access to
+[athombv/gh-athom](https://github.com/athombv/gh-athom), install the extension once and try a
+bundled example from this checkout.
+
+```sh
+gh extension install athombv/gh-athom
+gh athom slack preview --fixture standard --json
+```
+
+Use `--fixture long` or `--fixture empty` to try different release notes. Omit the fixture to
+use the latest GitHub Release, or select a tag with `--release v4.6.4`. Both `--json` and
+`--builder` work without a Slack token and skip sending a message.
+
+For live previews, follow the [extension setup](https://github.com/athombv/gh-athom#setup)
+to configure the bot token outside the repository. Run `gh athom slack preview --watch` and
+edit `.github/slack/release.mjs`. Saving changes updates one labeled message in
+`#development-slack-test`. Stop with Ctrl+C.
+
 ## Testing releases
 
 Run **Update Package Version** on the branch that contains the testing changes, then merge or push
