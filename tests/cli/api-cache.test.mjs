@@ -127,6 +127,38 @@ test('required booleans validate PIN and debug flags before sending a request', 
   assert.equal(requests().length, 2);
 });
 
+test('optional booleans accept switches and explicit literals and reject invalid values', (t) => {
+  const { execute, run, requests } = createFixture(t);
+  const args = [
+    'api',
+    'matter',
+    'force-node-update',
+    '--id',
+    'one',
+    '--token',
+    'fixture',
+    '--address',
+    'http://office.invalid',
+  ];
+  for (const flag of [
+    '--remove-broken=1',
+    '--remove-broken=foo',
+    '--remove-broken=',
+    '--removeBroken=0',
+  ]) {
+    const result = execute(...args, flag);
+    assert.equal(result.status, 1);
+    assert.match(JSON.parse(result.stdout).error, /Invalid boolean value for --remove-broken/);
+  }
+
+  assert.deepEqual(run(...args), {});
+  assert.deepEqual(run(...args, '--remove-broken'), { removeBroken: true });
+  assert.deepEqual(run(...args, '--no-remove-broken'), { removeBroken: false });
+  assert.deepEqual(run(...args, '--remove-broken=false'), { removeBroken: false });
+  assert.deepEqual(run(...args, '--remove-broken', 'true'), { removeBroken: true });
+  assert.equal(requests().length, 5);
+});
+
 test('blank numeric inputs fail before dispatch while an explicit zero remains valid', (t) => {
   const { execute, run, requests } = createFixture(t);
   const port = [
@@ -188,6 +220,18 @@ test('OAuth rotation during a profile fetch keeps the next command on the cached
 
   run('api', 'raw', '--path', '/api/example');
   assert.deepEqual(requests().slice(5), ['/api/example']);
+});
+
+test('separate CLI processes respect a rate-limited token exchange even with --refresh', (t) => {
+  const { execute, requests } = createFixture(t, {
+    token: { access_token: 'expired', refresh_token: 'limited' },
+  });
+  for (const args of [['api', 'portal', 'get-state'], ['whoami', '--refresh'], ['list']]) {
+    const result = execute(...args);
+    assert.equal(result.status, 1);
+    assert.match(JSON.parse(result.stdout).error, /OAuth token refresh rate limited/);
+  }
+  assert.deepEqual(requests(), ['/user/me', '/oauth2/token']);
 });
 
 test('USB discovery is opt-in and explicit flags override HOMEY_USB', (t) => {

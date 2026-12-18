@@ -681,6 +681,116 @@ test('a failed cache clear reports an error and invalidates the PAT profile', as
   assert.equal(lookup.mock.callCount(), 2);
 });
 
+test('a refresh 429 stops stale profile fallback and allows a new exchange after one minute', async (t) => {
+  await Settings.set('homeyApi', { token: { access_token: 'expired', refresh_token: 'initial' } });
+  await new AthomApi().getProfile();
+  now += 300_000;
+  lookup.mock.restore();
+
+  const paths = [];
+  let limited = true;
+  t.mock.method(Util, 'fetch', async (url, options) => {
+    const { pathname } = new URL(url);
+    paths.push(pathname);
+    if (pathname === '/oauth2/token') {
+      if (limited) return Response.json({ error: 'rate_limited' }, { status: 429 });
+      return Response.json({ access_token: 'fresh', refresh_token: 'rotated' });
+    }
+    if (options.headers.Authorization === 'Bearer expired') {
+      return Response.json({ error: 'invalid_token' }, { status: 401 });
+    }
+    return Response.json(structuredClone(user));
+  });
+
+  await assert.rejects(new AthomApi().getActiveHomey(), {
+    statusCode: 429,
+    message: /OAuth token refresh rate limited/,
+  });
+  now += 59_999;
+  await assert.rejects(new AthomApi().getProfile({ cache: false }), { statusCode: 429 });
+  assert.deepEqual(paths, ['/user/me', '/oauth2/token']);
+  const cache = await readCache();
+  assert.deepEqual(cache.cooldowns, {});
+  assert.equal(cache.profile.user._id, 'account');
+
+  limited = false;
+  now++;
+  assert.equal((await new AthomApi().getProfile()).id, 'account');
+  assert.deepEqual(paths.slice(2), ['/user/me', '/oauth2/token', '/user/me']);
+  assert.equal((await Settings.get('homeyApi')).cacheSession.refreshRetryAfter, undefined);
+});
+
+test('queued Homey logins skip delegation after a rate-limited refresh', async (t) => {
+  await Settings.set('homeyApi', { token: { access_token: 'expired', refresh_token: 'initial' } });
+  await new AthomApi().getProfile();
+  lookup.mock.restore();
+
+  const queued = Promise.withResolvers();
+  const lock = Settings.lock.bind(Settings);
+  let logins = 0;
+  t.mock.method(Settings, 'lock', async (name, options) => {
+    if (name.includes('.homey-')) {
+      logins++;
+      if (logins === 2) queued.resolve();
+    }
+    return await lock(name, options);
+  });
+  const paths = [];
+  t.mock.method(Util, 'fetch', async (url) => {
+    const { pathname } = new URL(url);
+    paths.push(pathname);
+    if (pathname === '/oauth2/token') {
+      await queued.promise;
+      return Response.json({ error: 'rate_limited' }, { status: 429 });
+    }
+    return Response.json({ error: 'invalid_token' }, { status: 401 });
+  });
+
+  const clients = [new AthomApi(), new AthomApi()];
+  const attempts = clients.map((client) => {
+    return assert.rejects(client.getActiveHomey(), { statusCode: 429 });
+  });
+  await Promise.all(attempts);
+  assert.deepEqual(paths, ['/delegation/token', '/oauth2/token']);
+});
+
+test('queued OAuth refreshes share a cooldown that leaves other credentials usable', async (t) => {
+  await Settings.set('homeyApi', { token: { access_token: 'expired', refresh_token: 'initial' } });
+  await new AthomApi().getProfile();
+  lookup.mock.restore();
+  const ready = Promise.withResolvers();
+  const paths = [];
+  t.mock.method(Util, 'fetch', async (url, options) => {
+    const { pathname } = new URL(url);
+    paths.push(pathname);
+    if (pathname === '/oauth2/token') {
+      return Response.json({ error: 'rate_limited' }, { status: 429 });
+    }
+    if (options.headers.Authorization === 'Bearer expired') {
+      if (paths.length === 2) ready.resolve();
+      await ready.promise;
+      return Response.json({ error: 'invalid_token' }, { status: 401 });
+    }
+    return Response.json('delegated');
+  });
+
+  const args = { audience: 'homey', homeyId: 'office' };
+  const clients = [new AthomApi(), new AthomApi()];
+  const attempts = clients.map((client) => {
+    return assert.rejects(client.createDelegationToken(args), { statusCode: 429 });
+  });
+  await Promise.all(attempts);
+  await assert.rejects(new AthomApi().createDelegationToken(args), { statusCode: 429 });
+  await assert.rejects(new AthomApi().getActiveHomey(), { statusCode: 429 });
+  assert.deepEqual(paths, ['/delegation/token', '/delegation/token', '/oauth2/token']);
+
+  process.env.HOMEY_PAT = 'pat-secret';
+  assert.equal(await new AthomApi().createDelegationToken(args), 'delegated');
+  delete process.env.HOMEY_PAT;
+  await new AthomApiStorage().set({ token: { access_token: 'replacement' } });
+  assert.equal(await new AthomApi().createDelegationToken(args), 'delegated');
+});
+
 test('non-profile requests sharing an expired grant exchange it once', async (t) => {
   await Settings.set('homeyApi', { token: { access_token: 'expired', refresh_token: 'initial' } });
   const clients = [new AthomApi(), new AthomApi()];
