@@ -110,7 +110,7 @@ describe('CLI api schema', () => {
     assertSuccess(result, 'homey api schema --manager devices --operation set-capability-value');
     assert.match(
       result.stdout,
-      /capability-id \(path\)[\s\S]*device-id \(path\)[\s\S]*value \(body\)/,
+      /device-id \(path\).*\n.*capability-id \(path\).*\n.*value \(body\)/,
     );
     assert.match(result.stdout, /homey\.device\.control/);
   });

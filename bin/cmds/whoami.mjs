@@ -26,6 +26,10 @@ function printProfile(profile) {
 
 export const builder = (yargs) => {
   return applyJqOutputOption(applyJsonOutputOption(yargs))
+    .option('refresh', {
+      type: 'boolean',
+      description: 'Refresh the Cloud profile unless rate limited',
+    })
     .example('$0 whoami --json', 'Output the current user as JSON')
     .example("$0 whoami --jq '.email'", 'Print the current user email using jq')
     .help();
@@ -33,7 +37,7 @@ export const builder = (yargs) => {
 
 export const handler = async (argv = {}) => {
   try {
-    const profile = toProfileOutput(await AthomApi.getProfile());
+    const profile = toProfileOutput(await AthomApi.getProfile({ cache: !argv.refresh }));
 
     printStructuredOutput({
       value: profile,
