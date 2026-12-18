@@ -57,8 +57,14 @@ share OAuth refreshes and save Homey sessions under a settings lock. If the cach
 cannot be cleared, logout reports the failure. Run `homey logout` again after restoring
 write access. If settings contain malformed JSON, `homey logout` resets the
 unreadable file. Run `homey login` and select your Homey again afterwards.
+If `settings.json` is a symbolic link, the CLI locks and updates the target file.
+If the target is missing, writes fail and the link stays intact.
 
 ## API command compatibility
+
+Use `homey api schedules get-schedules` to list schedules and `homey api portal get-state`
+to read Portal status. Run `homey api schedules --help` or `homey api portal --help`
+for all operations. Availability depends on the Homey's software version.
 
 Use `homey app run` to upload an app. The generated API commands omit the multipart
 Devkit upload. The `--value` option for `homey api geolocation set-option-location`

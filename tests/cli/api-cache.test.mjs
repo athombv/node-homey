@@ -61,6 +61,16 @@ test('separate CLI processes reuse the profile and ping while requests and diagn
   assert.deepEqual(requests().slice(4), ['/api/manager/system/ping', profilePath, profilePath]);
 });
 
+test('generated Schedules and Portal commands reach the SDK on the selected Homey', (t) => {
+  const { run, requests } = createFixture(t);
+  assert.deepEqual(run('api', 'schedules', 'get-schedules'), {});
+  assert.deepEqual(run('api', 'portal', 'get-state'), { paired: false });
+  assert.deepEqual(requests().slice(-2), [
+    '/api/manager/schedules/schedule',
+    '/api/manager/portal/state',
+  ]);
+});
+
 test('OAuth rotation during a profile fetch keeps the next command on the cached route', (t) => {
   const { run, requests } = createFixture(t, {
     token: { access_token: 'expired', refresh_token: 'initial' },

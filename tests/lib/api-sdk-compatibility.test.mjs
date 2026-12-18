@@ -6,8 +6,10 @@ import { test } from 'node:test';
 import {
   getHomeyApiSpecification,
   getHomeyManagerDefinition,
+  getHomeyManagerDefinitions,
 } from '../../lib/api/ApiCommandDefinition.mjs';
 import { buildOperationArgs } from '../../lib/api/ApiCommandParser.mjs';
+import { getFilteredSchema } from '../../lib/api/ApiSchemaCommand.mjs';
 import { createIsolatedHomeyHome, removeHomeyHome } from '../cli/helpers.mjs';
 
 function operation(manager, id) {
@@ -15,6 +17,24 @@ function operation(manager, id) {
     return entry.id === id;
   });
 }
+
+test('every public schema operation has a generated command, including Schedules and Portal', () => {
+  const { managers } = getFilteredSchema({ specification: getHomeyApiSpecification() });
+  const commands = getHomeyManagerDefinitions();
+  assert.equal(Object.keys(managers.ManagerSchedules.operations).length, 10);
+  assert.equal(Object.keys(managers.ManagerPortal.operations).length, 9);
+
+  for (const [name, manager] of Object.entries(managers)) {
+    const definition = commands.find((entry) => {
+      return entry.managerName === name;
+    });
+    assert.ok(definition, name);
+    const ids = definition.operations.map((entry) => {
+      return entry.id;
+    });
+    assert.deepEqual(ids.sort(), Object.keys(manager.operations).sort(), name);
+  }
+});
 
 test('geolocation accepts JSON objects, files and null with the SDK parameter types', async (t) => {
   const setLocation = operation('geolocation', 'setOptionLocation');

@@ -1,6 +1,15 @@
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  readFile,
+  readlink,
+  realpath,
+  rename,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -438,6 +447,46 @@ test('concurrent settings updates preserve other keys and private file permissio
   assert.equal((await stat(Settings.getSettingsPath())).mode & 0o777, 0o600);
 });
 
+test('settings writes and logout follow the same symlink target and locks', async (t) => {
+  const settings = Settings.getSettingsPath();
+  const target = path.join(path.dirname(settings), 'shared', 'account.json');
+  await mkdir(path.dirname(target));
+  await rename(settings, target);
+  const relative = path.relative(path.dirname(settings), target);
+  await symlink(relative, settings);
+  const resolved = await realpath(target);
+
+  const lock = t.mock.method(Settings, 'lock');
+  const store = new AthomApiStorage();
+  await store.withRefreshLock(async () => {
+    await Settings.set('unrelated', true);
+  });
+  await store.withHomeySessionLock('office', async () => {});
+  const paths = lock.mock.calls.map((call) => {
+    return call.arguments[0];
+  });
+  assert.equal(paths[0], resolved + '.oauth');
+  assert.equal(paths[1], resolved);
+  assert.ok(paths[2].startsWith(resolved + '.homey-'));
+  assert.equal(await readlink(settings), relative);
+
+  const result = runHomey(['logout'], path.dirname(settings));
+  assertSuccess(result, 'logout');
+  assert.equal(await readlink(settings), relative);
+  const shared = JSON.parse(await readFile(target, 'utf8'));
+  assert.equal(shared.unrelated, true);
+  assert.equal(shared.homeyApi.token, undefined);
+  assert.equal((await stat(target)).mode & 0o777, 0o600);
+});
+
+test('a dangling settings link is never silently replaced', async () => {
+  const settings = Settings.getSettingsPath();
+  await rename(settings, settings + '.original');
+  await symlink('missing.json', settings);
+  await assert.rejects(Settings.set('unrelated', true), { code: 'ENOENT' });
+  assert.equal(await readlink(settings), 'missing.json');
+});
+
 test('unmarked legacy Homey sessions never follow a replaced Cloud login', async () => {
   const legacy = await Settings.get('homeyApi');
   delete legacy.cacheSession;
@@ -707,6 +756,54 @@ test('a failed OAuth delegation cannot evict the active PAT profile or cooldown'
   assert.equal(profile.id, 'account');
   assert.deepEqual(requests, ['/delegation/token', '/oauth2/token']);
 });
+
+for (const mode of ['PAT', 'OAuth']) {
+  test(`an expired OAuth grant respects a pending ${mode} profile response`, async (t) => {
+    await Settings.set('homeyApi', {
+      token: { access_token: 'expired', refresh_token: 'initial' },
+    });
+    const oauth = new AthomApi();
+    if (mode === 'PAT') {
+      await oauth.getProfile();
+      process.env.HOMEY_PAT = 'pat-secret';
+    }
+
+    lookup.mock.restore();
+    const started = Promise.withResolvers();
+    const response = Promise.withResolvers();
+    let lookups = 0;
+    t.mock.method(Util, 'fetch', async (url) => {
+      const { pathname } = new URL(url);
+      if (pathname === '/user/me') {
+        lookups++;
+        started.resolve();
+        const result = await response.promise;
+        return result.clone();
+      }
+      if (pathname === '/oauth2/token') {
+        return Response.json({ error: 'invalid_grant' }, { status: 400 });
+      }
+      assert.equal(pathname, '/delegation/token');
+      return Response.json({ error: 'invalid_token' }, { status: 401 });
+    });
+
+    const pending = new AthomApi().getProfile();
+    await started.promise;
+    const delegation = oauth.createDelegationToken({ audience: 'homey', homeyId: 'office' });
+    await assert.rejects(delegation, /Session expired/);
+
+    if (mode === 'PAT') {
+      response.resolve(Response.json({ error: 'rate_limited' }, { status: 429 }));
+      await assert.rejects(pending, { statusCode: 429 });
+      await assert.rejects(new AthomApi().getProfile(), { statusCode: 429 });
+      assert.equal(lookups, 1);
+    } else {
+      response.resolve(Response.json(user));
+      await pending;
+      await assert.rejects(readFile(file), { code: 'ENOENT' });
+    }
+  });
+}
 
 test('account discovery verifies a saved HTTPS address before reusing a Homey session', async (t) => {
   lookup.mock.mockImplementationOnce(async () => {

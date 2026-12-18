@@ -52,6 +52,9 @@ Util.fetch = async (url, options) => {
     return Response.json(true, { headers: { 'X-Homey-Id': 'office' } });
   }
 
+  if (pathname === '/api/manager/schedules/schedule') return Response.json({});
+  if (pathname === '/api/manager/portal/state') return Response.json({ paired: false });
+
   if (pathname === '/delegation/token') {
     // Let competing processes observe a cold session before the first login completes.
     await delay(250);
