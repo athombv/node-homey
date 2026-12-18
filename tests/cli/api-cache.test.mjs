@@ -306,7 +306,7 @@ test('USB discovery is opt-in and explicit flags override HOMEY_USB', (t) => {
     assert.equal(enabled.usbAddress, '10.0.0.1');
     assert.equal(disabled.usbAddress, null);
     const probes = requests().filter((pathname) => {
-      return pathname === '/api/manager/webserver/ping';
+      return pathname === '/api/manager/system/ping';
     });
     assert.equal(probes.length, usb === '1' ? 2 : 1);
   }

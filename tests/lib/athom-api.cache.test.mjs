@@ -19,6 +19,8 @@ import lockfile from 'proper-lockfile';
 
 import AthomApi from '../../lib/AthomApi.js';
 import AthomApiStorage from '../../lib/AthomApiStorage.js';
+import { createHomeyApiClient } from '../../lib/api/ApiCommandRuntime.mjs';
+import account from '../../services/AthomApi.js';
 import Settings from '../../services/Settings.js';
 import {
   assertSuccess,
@@ -133,6 +135,44 @@ for (const body of ['', 'null', '{']) {
       assert.equal(profile.id, 'account');
     }
     assert.equal(request.mock.callCount(), 1);
+  });
+}
+
+for (const statusCode of [429, 403]) {
+  test(`a busy cache waits to persist a profile ${statusCode}`, async () => {
+    if (statusCode === 403) await new AthomApi().getProfile();
+    lookup.mock.mockImplementation(async () => {
+      throw new APIError('Profile failed', statusCode);
+    });
+    const release = await Settings.lock(file);
+    const unlock = delay(1700).then(async () => {
+      await release();
+    });
+    await Promise.all([
+      assert.rejects(new AthomApi().getProfile({ cache: false }), { statusCode }),
+      unlock,
+    ]);
+
+    await assert.rejects(new AthomApi().getProfile(), { statusCode });
+    assert.equal(lookup.mock.callCount(), statusCode === 429 ? 1 : 3);
+  });
+}
+
+for (const statusCode of [429, 401, 403]) {
+  test(`failed cache writes report the original profile status ${statusCode}`, async (t) => {
+    await new AthomApi().getProfile();
+    const lock = Settings.lock.bind(Settings);
+    t.mock.method(Settings, 'lock', async (name, options) => {
+      if (name === file) throw Object.assign(new Error('locked'), { code: 'ELOCKED' });
+      return await lock(name, options);
+    });
+    lookup.mock.mockImplementation(async () => {
+      throw new APIError('Profile failed', statusCode);
+    });
+    await assert.rejects(new AthomApi().getProfile({ cache: false }), {
+      statusCode,
+      message: statusCode === 429 ? /Could not save the cooldown/ : /Could not invalidate/,
+    });
   });
 }
 
@@ -577,6 +617,54 @@ test('unmarked legacy Homey sessions never follow a replaced Cloud login', async
   assert.equal(second['homey-office'], undefined);
 });
 
+test('a delayed PAT 401 cannot discard another PAT session for the same Homey', async (t) => {
+  lookup.mock.restore();
+  const first = new AthomApiStorage('first');
+  const second = new AthomApiStorage('second');
+  const api = new AthomCloudAPI({
+    store: first,
+    token: new AthomCloudAPI.Token({ access_token: 'first' }),
+    autoRefreshTokens: false,
+  });
+  const homey = new HomeyAPIV3Local({
+    api,
+    properties: { id: 'office' },
+    baseUrl: 'https://office.invalid',
+    strategy: [],
+  });
+  t.after(() => {
+    homey.destroy();
+  });
+  const saved = { 'homey-office': { token: 'other-session', session: {} } };
+  await first.set({ 'homey-office': { token: 'expired', session: {} } });
+  await homey.login();
+  await second.set(saved);
+  assert.equal((await first.get())['homey-office'].token, 'expired');
+  const paths = [];
+  t.mock.method(Util, 'fetch', async (url) => {
+    paths.push(new URL(url).pathname);
+    return Response.json({ error: 'invalid_token' }, { status: 401 });
+  });
+  await assert.rejects(homey.call({ method: 'GET', path: '/api/example' }), { statusCode: 401 });
+  assert.deepEqual(paths, ['/api/example', '/delegation/token']);
+  assert.deepEqual(await second.get(), saved);
+  await AthomApiStorage.clearPatSessions();
+  assert.deepEqual(await new AthomApiStorage('second').get(), {});
+  assert.deepEqual(await new AthomApiStorage('first').get(), {});
+});
+
+test('a second PAT preserves the previous single-PAT store on upgrade', async () => {
+  const first = new AthomApiStorage('first');
+  const second = new AthomApiStorage('second');
+  const sessions = { 'homey-office': { token: 'saved', session: {} } };
+  await Settings.set('homeyApiPat', { authKey: await first.getAuthKey(), sessions });
+  assert.deepEqual(await first.get(), sessions);
+  assert.deepEqual(await second.get(), {});
+  await second.set({ 'homey-office': { token: 'another', session: {} } });
+  assert.deepEqual(await first.get(), sessions);
+  assert.equal((await second.get())['homey-office'].token, 'another');
+});
+
 test('a late PAT session write cannot undo logout or a new login', async () => {
   const old = new AthomApiStorage('pat-secret');
   await old.getAuthKey();
@@ -904,6 +992,50 @@ test('non-profile requests sharing an expired grant exchange it once', async (t)
   assert.deepEqual(await Promise.all(requests), ['delegated', 'delegated']);
   assert.equal(refreshes, 1);
   assert.equal((await Settings.get('homeyApi')).token.access_token, 'fresh');
+});
+
+test('active and generated commands authenticate over USB despite a stale cached LAN address', async (t) => {
+  lookup.mock.mockImplementationOnce(async () => {
+    const local = structuredClone(user);
+    Object.assign(local.homeys[0], {
+      platform: 'local',
+      softwareVersion: '13.0.0',
+      localUrl: 'http://old.invalid',
+    });
+    return local;
+  });
+  await new AthomApi().getProfile();
+  const active = new AthomApi();
+  active.usbDiscovery = true;
+  t.mock.method(account, 'getHomey', async (id) => {
+    const client = new AthomApi();
+    client.usbDiscovery = true;
+    return await client.getHomey(id);
+  });
+  os.networkInterfaces.mock.mockImplementation(() => {
+    return { usb: [{ address: '10.0.0.2' }] };
+  });
+  const ping = () => {
+    return Response.json(true, { headers: { 'X-Homey-ID': 'office' } });
+  };
+  t.mock.method(globalThis, 'fetch', ping);
+  const requests = [];
+  t.mock.method(Util, 'fetch', async (url) => {
+    requests.push(new URL(url).hostname);
+    return ping();
+  });
+  const selected = await active.getActiveHomey({ remote: true });
+  t.after(() => {
+    selected.destroy();
+  });
+  const generated = await createHomeyApiClient({ homeyId: 'office' });
+  t.after(() => {
+    generated.destroy();
+  });
+  assert.equal(await selected.baseUrl, 'http://10.0.0.1');
+  assert.equal(await generated.baseUrl, 'http://10.0.0.1');
+  assert.deepEqual(requests, ['10.0.0.1', '10.0.0.1']);
+  assert.equal(lookup.mock.callCount(), 1);
 });
 
 test('account discovery rejects a cached LAN address returning an unrelated web page', async (t) => {

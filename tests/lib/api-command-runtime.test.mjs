@@ -43,7 +43,6 @@ describe('ApiCommandRuntime createHomeyApiClient', () => {
         id: 'target-homey',
         name: 'Office Homey',
         model: 'Homey Pro',
-        usb: '10.0.0.1',
         authenticate: async (options) => {
           authenticateCalls.push(options);
           return authenticatedApi;
@@ -65,7 +64,6 @@ describe('ApiCommandRuntime createHomeyApiClient', () => {
         ],
       },
     ]);
-    assert.strictEqual(await result.__baseUrlPromise, 'http://10.0.0.1:80');
     assert.strictEqual(result.model, 'Homey Pro');
   });
 

@@ -43,9 +43,11 @@ describe('AthomApi local discovery fetch behavior', () => {
       lo: [{ address: '127.0.0.1' }],
     }));
     mock.method(global, 'fetch', async (url, options) => {
-      assert.strictEqual(url, 'http://10.0.0.1/api/manager/webserver/ping');
+      assert.strictEqual(url, 'http://10.0.0.1/api/manager/system/ping');
+      assert.strictEqual(options.redirect, 'error');
       assert.ok(options.signal, 'Expected fetch timeout signal to be set');
       return {
+        ok: true,
         headers: {
           get: (name) => (name === 'x-homey-id' ? 'homey-1' : null),
         },
@@ -67,6 +69,7 @@ describe('AthomApi local discovery fetch behavior', () => {
       en0: [{ address: '10.0.0.55' }],
     }));
     mock.method(global, 'fetch', async () => ({
+      ok: true,
       headers: {
         get: (name) => (name === 'x-homey-id' ? 'unknown-homey' : null),
       },
@@ -75,6 +78,20 @@ describe('AthomApi local discovery fetch behavior', () => {
     const result = await athomApi.getHomeys({ cache: false });
 
     assert.strictEqual(result[0].usb, undefined);
+  });
+
+  it('ignores a failed USB probe even if the Homey ID matches', async () => {
+    const athomApi = new AthomApi();
+    athomApi.usbDiscovery = true;
+    mockProfile(athomApi, [{ id: 'homey-1', name: 'Homey One' }]);
+    mock.method(os, 'networkInterfaces', () => {
+      return { usb: [{ address: '10.0.0.2' }] };
+    });
+    mock.method(global, 'fetch', async () => {
+      return new Response(null, { status: 503, headers: { 'X-Homey-ID': 'homey-1' } });
+    });
+    const [homey] = await athomApi.getHomeys();
+    assert.strictEqual(homey.usb, undefined);
   });
 
   it('probes one address per subnet, all at the same time', async () => {
@@ -103,12 +120,12 @@ describe('AthomApi local discovery fetch behavior', () => {
 
     try {
       assert.deepStrictEqual(inflight.map(({ url }) => url).sort(), [
-        'http://10.211.55.1/api/manager/webserver/ping',
-        'http://10.37.129.1/api/manager/webserver/ping',
+        'http://10.211.55.1/api/manager/system/ping',
+        'http://10.37.129.1/api/manager/system/ping',
       ]);
     } finally {
       for (const { resolve } of inflight) {
-        resolve({ headers: { get: () => null } });
+        resolve({ ok: true, headers: { get: () => null } });
       }
     }
 

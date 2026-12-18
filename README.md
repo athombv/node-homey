@@ -34,6 +34,9 @@ with `--refresh`. Switching between OAuth and a personal access token preserves 
 credential's cooldown, even if the OAuth login expires. During that minute the CLI can use a
 profile less than an hour old for the same credential. Without one, it reports the rate limit.
 A failed lookup with a different credential preserves the cached profile and connection routes.
+If another command holds the cache lock, the CLI waits up to 12 seconds to save a cooldown
+or invalidate a rejected profile. If the write fails, the CLI reports the failure and the
+original Cloud status. After a failed cooldown write, wait a minute before retrying.
 
 If the OAuth token exchange returns HTTP 429, the CLI stops the request and waits one
 minute before retrying that login's refresh. Concurrent commands share this cooldown,
@@ -54,9 +57,12 @@ USB discovery is off by default. Pass `--usb` to enable it for one command, for 
 `homey list --usb` or `homey app run --usb`. To enable it for a shell session, set
 `HOMEY_USB=1`. Use `--no-usb` to override that setting. Enabling discovery keeps the usual
 network fallback when no matching USB connection is found.
+When a USB probe succeeds, the CLI verifies the Homey ID on that address during
+authentication, even with a saved session and an outdated LAN address. Explicit
+`--discovery-strategies` take precedence for account authentication.
 
 The CLI stores these entries in `api-cache.json` next to `settings.json`. Login and logout
-clear the cache. OAuth and `HOMEY_PAT` credentials use separate Homey sessions. On upgrade,
+clear the cache. OAuth and each distinct `HOMEY_PAT` use separate Homey sessions. On upgrade,
 the CLI renews older Homey sessions whose owner cannot be verified. Concurrent commands
 share OAuth refreshes and save Homey sessions under a settings lock. If the cache
 cannot be cleared, logout reports the failure. Run `homey logout` again after restoring

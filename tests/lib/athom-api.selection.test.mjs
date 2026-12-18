@@ -107,7 +107,6 @@ describe('AthomApi selected Homey persistence', () => {
         id: 'homey-id',
         name: 'Homey Name',
         model: 'Homey Pro',
-        usb: '10.0.0.1',
         softwareVersion: '1.0.0',
         authenticate: async (options) => {
           authenticateCalls.push(options);
@@ -129,7 +128,6 @@ describe('AthomApi selected Homey persistence', () => {
         ],
       },
     ]);
-    assert.strictEqual(await result.__baseUrlPromise, 'http://10.0.0.1:80');
     assert.strictEqual(result.model, 'Homey Pro');
   });
 
