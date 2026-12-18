@@ -40,7 +40,9 @@ original Cloud status. After a failed cooldown write, wait a minute before retry
 
 If the OAuth token exchange returns HTTP 429, the CLI stops the request and waits one
 minute before retrying that login's refresh. Concurrent commands share this cooldown,
-including commands with `--refresh`. You can still use a personal access token or a new login.
+including commands with `--refresh`. If the CLI cannot save this cooldown in settings, it
+reports the OAuth 429 and the write failure. Wait a minute before retrying because other
+commands cannot see the cooldown. You can still use a personal access token or a new login.
 
 The CLI can reuse a successful HTTPS Cloud ping for 60 seconds for the same Homey and URL.
 It verifies local and forwarded addresses with a live ping on each discovery. A recent successful

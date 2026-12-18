@@ -219,6 +219,19 @@ for (const status of [401, 403, 429]) {
   });
 }
 
+test('a slow 429 cannot return a profile that expired during the request', async () => {
+  await new AthomApi().getProfile();
+  now += 3_599_000;
+  lookup.mock.mockImplementationOnce(async () => {
+    now += 5000;
+    throw new APIError('Too many requests', 429);
+  });
+
+  await assert.rejects(new AthomApi().getProfile(), { statusCode: 429 });
+  await assert.rejects(new AthomApi().getProfile(), { statusCode: 429 });
+  assert.equal(lookup.mock.callCount(), 2);
+});
+
 test('never uses an hour-old profile or masks a non-rate-limit error', async () => {
   const api = new AthomApi();
   await api.getProfile();
@@ -276,6 +289,40 @@ test('only SDK refreshes preserve the OAuth cache key across credential changes'
   const replacement = new AthomApiStorage();
   assert.notEqual(await replacement.getAuthKey(), newLogin);
   assert.equal((await replacement.get())['homey-office'], undefined);
+});
+
+test('a profile lookup during login shares the new grant’s cooldown', async (t) => {
+  const login = new AthomApi();
+  t.mock.method(Util, 'fetch', async (url) => {
+    assert.equal(new URL(url).pathname, '/oauth2/token');
+    return Response.json({ access_token: 'new-login', refresh_token: 'initial' });
+  });
+  lookup.mock.mockImplementation(async () => {
+    throw new APIError('Too many requests', 429);
+  });
+
+  // Start another command after the grant is visible but before the cache reset.
+  const clear = AthomApiStorage.clearPatSessions;
+  const attempted = Promise.withResolvers();
+  let concurrent;
+  t.mock.method(AthomApiStorage, 'clearPatSessions', async () => {
+    await clear();
+    const lock = lockfile.lock;
+    t.mock.method(lockfile, 'lock', async (name, options) => {
+      try {
+        return await lock(name, options);
+      } finally {
+        if (name === file + '.refresh') attempted.resolve();
+      }
+    });
+    concurrent = assert.rejects(new AthomApi().getProfile(), { statusCode: 429 });
+    await attempted.promise;
+  });
+
+  await login._loginWithCode('fixture');
+  await concurrent;
+  await assert.rejects(login.getProfile(), { statusCode: 429 });
+  assert.equal(lookup.mock.callCount(), 1);
 });
 
 test('logout prevents a pending lookup from restoring the profile', async () => {
@@ -783,6 +830,31 @@ test('a failed cache clear reports an error and invalidates the PAT profile', as
 
   await new AthomApi().getProfile();
   assert.equal(lookup.mock.callCount(), 2);
+});
+
+test('a failed OAuth cooldown write preserves the refresh 429 and both causes', async (t) => {
+  await Settings.set('homeyApi', { token: { access_token: 'expired', refresh_token: 'initial' } });
+  await new AthomApi().getProfile();
+  lookup.mock.restore();
+  t.mock.method(Util, 'fetch', async (url) => {
+    if (new URL(url).pathname === '/oauth2/token') {
+      return Response.json({ error: 'rate_limited' }, { status: 429 });
+    }
+    return Response.json({ error: 'invalid_token' }, { status: 401 });
+  });
+  const busy = Object.assign(new Error('settings busy'), { code: 'ELOCKED' });
+  t.mock.method(Settings, 'update', async () => {
+    throw busy;
+  });
+
+  await assert.rejects(new AthomApi().getProfile({ cache: false }), (err) => {
+    assert.equal(err.statusCode, 429);
+    assert.match(err.message, /OAuth.*Could not save the cooldown.*Wait a minute/);
+    assert.equal(err.cause.errors[0].statusCode, 429);
+    assert.equal(err.cause.errors[1], busy);
+    return true;
+  });
+  assert.deepEqual((await readCache()).cooldowns, {});
 });
 
 test('a refresh 429 stops stale profile fallback and allows a new exchange after one minute', async (t) => {
