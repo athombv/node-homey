@@ -78,6 +78,7 @@ request timeout. Use `--report-timeout` to include the optional timeout in the r
 Required boolean parameters accept only `true` or `false`, including `--value`, `--required`
 and `--enabled`. Optional switches accept the same values. For example, `--remove-broken`
 means `true`, and both `--no-remove-broken` and `--remove-broken=false` mean `false`.
+When you repeat an optional switch, the CLI validates every value and uses the last one.
 Numeric parameters reject empty or whitespace-only values. To clear a forwarded port,
 pass `--value 0` explicitly.
 

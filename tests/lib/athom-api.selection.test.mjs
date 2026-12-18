@@ -324,7 +324,7 @@ describe('AthomApi selected Homey persistence', () => {
     const calls = [];
 
     mock.method(athomApi, '_initApi', async () => {
-      athomApi._store = { assertCloudRequestAllowed() {} };
+      athomApi._store = { async get() {}, assertCloudRequestAllowed() {} };
       athomApi._api = {
         async createDelegationToken(options) {
           calls.push(options);

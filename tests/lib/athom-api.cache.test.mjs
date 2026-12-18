@@ -120,6 +120,22 @@ test('429 reuses a recent profile and suppresses refreshes for one minute', asyn
   assert.equal(lookup.mock.callCount(), 3);
 });
 
+for (const body of ['', 'null', '{']) {
+  test(`a profile 429 with JSON body ${JSON.stringify(body)} keeps the fallback and cooldown`, async (t) => {
+    await new AthomApi().getProfile();
+    lookup.mock.restore();
+    const request = t.mock.method(Util, 'fetch', async () => {
+      return new Response(body, { status: 429, headers: { 'Content-Type': 'application/json' } });
+    });
+
+    for (let i = 0; i < 2; i++) {
+      const profile = await new AthomApi().getProfile({ cache: false });
+      assert.equal(profile.id, 'account');
+    }
+    assert.equal(request.mock.callCount(), 1);
+  });
+}
+
 test('a cold 429 also backs off and never returns another credential’s profile', async () => {
   await new AthomApi().getProfile();
   process.env.HOMEY_PAT = 'pat-secret';
@@ -718,6 +734,26 @@ test('a refresh 429 stops stale profile fallback and allows a new exchange after
   assert.equal((await new AthomApi().getProfile()).id, 'account');
   assert.deepEqual(paths.slice(2), ['/user/me', '/oauth2/token', '/user/me']);
   assert.equal((await Settings.get('homeyApi')).cacheSession.refreshRetryAfter, undefined);
+});
+
+test('publishing checks for a shared refresh cooldown after building the app', async (t) => {
+  await Settings.set('homeyApi', { token: { access_token: 'expired', refresh_token: 'initial' } });
+  const publisher = new AthomApi();
+  await publisher.getProfile();
+  lookup.mock.restore();
+
+  const paths = [];
+  t.mock.method(Util, 'fetch', async (url) => {
+    const { pathname } = new URL(url);
+    paths.push(pathname);
+    if (pathname === '/oauth2/token') {
+      return Response.json({ error: 'rate_limited' }, { status: 429 });
+    }
+    return Response.json({ error: 'invalid_token' }, { status: 401 });
+  });
+  await assert.rejects(new AthomApi().getProfile({ cache: false }), { statusCode: 429 });
+  await assert.rejects(publisher.createDelegationToken({ audience: 'apps' }), { statusCode: 429 });
+  assert.deepEqual(paths, ['/user/me', '/oauth2/token']);
 });
 
 test('queued Homey logins skip delegation after a rate-limited refresh', async (t) => {

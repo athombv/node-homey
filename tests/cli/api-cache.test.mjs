@@ -159,6 +159,32 @@ test('optional booleans accept switches and explicit literals and reject invalid
   assert.equal(requests().length, 5);
 });
 
+test('repeated optional switches use the final value and reject invalid overrides', (t) => {
+  const { execute, run, requests } = createFixture(t);
+  const args = [
+    'api',
+    'updates',
+    'install-update',
+    '--token',
+    'fixture',
+    '--address',
+    'http://office.invalid',
+  ];
+  assert.deepEqual(run(...args, '--reboot', '--no-reboot'), { reboot: false });
+  assert.deepEqual(run(...args, '--no-reboot', '--reboot'), { reboot: true });
+  assert.deepEqual(run(...args, '--reboot', '--reboot'), { reboot: true });
+  assert.deepEqual(run(...args, '--reboot=true', '--reboot=false'), { reboot: false });
+  for (const flags of [
+    ['--reboot=1', '--reboot'],
+    ['--no-reboot', '--reboot=bad'],
+  ]) {
+    const result = execute(...args, ...flags);
+    assert.equal(result.status, 1);
+    assert.match(JSON.parse(result.stdout).error, /Invalid boolean value for --reboot/);
+  }
+  assert.equal(requests().length, 4);
+});
+
 test('blank numeric inputs fail before dispatch while an explicit zero remains valid', (t) => {
   const { execute, run, requests } = createFixture(t);
   const port = [
@@ -222,7 +248,7 @@ test('OAuth rotation during a profile fetch keeps the next command on the cached
   assert.deepEqual(requests().slice(5), ['/api/example']);
 });
 
-test('separate CLI processes respect a rate-limited token exchange even with --refresh', (t) => {
+test('separate CLI processes respect a plain-text OAuth 429 even with --refresh', (t) => {
   const { execute, requests } = createFixture(t, {
     token: { access_token: 'expired', refresh_token: 'limited' },
   });

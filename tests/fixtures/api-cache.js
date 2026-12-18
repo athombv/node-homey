@@ -23,7 +23,7 @@ Util.fetch = async (url, options, timeout) => {
 
   if (pathname.endsWith('/oauth2/token')) {
     if (new URLSearchParams(options.body).get('refresh_token') === 'limited') {
-      return Response.json({ error: 'rate_limited' }, { status: 429 });
+      return new Response('Too many requests', { status: 429 });
     }
     return Response.json({ access_token: 'renewed', refresh_token: 'rotated' });
   }
@@ -67,6 +67,9 @@ Util.fetch = async (url, options, timeout) => {
     return Response.json(JSON.parse(options.body));
   }
   if (pathname === '/api/manager/matter/node/one/force-update' && options.method === 'POST') {
+    return Response.json(JSON.parse(options.body));
+  }
+  if (pathname === '/api/manager/updates/update' && options.method === 'POST') {
     return Response.json(JSON.parse(options.body));
   }
 
