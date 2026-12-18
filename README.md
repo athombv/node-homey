@@ -86,6 +86,13 @@ Use `--firmware-version` for `homey api devices get-device-firmware-details` and
 `homey api devices start-device-firmware-update`. The version is required for details
 and optional when starting an update. Use `homey --version` to print the CLI version.
 
+For Matter nodes, inspect the available update with
+`homey api matter get-node-available-firmware-update --id <NODE_ID>`.
+Homey now selects the available firmware. Older scripts using `--software-version`
+will stop before sending a request. Run
+`homey api matter install-node-available-firmware-update --id <NODE_ID>` only
+if you accept the available version. Skip the install if you require an exact version.
+
 Use `homey app run` to upload an app. The generated API commands omit the multipart
 Devkit upload. The `--value` option for `homey api geolocation set-option-location`
 accepts a JSON object, an `@file` containing JSON, or `null`. For

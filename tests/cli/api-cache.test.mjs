@@ -74,6 +74,41 @@ test('generated Schedules and Portal commands reach the SDK on the selected Home
   ]);
 });
 
+test('Portal and Schedules require object bodies before looking up the Homey', (t) => {
+  const { execute, requests, run } = createFixture(t);
+  const portal = ['api', 'portal', 'set-settings', '--id', 'fixture'];
+  const schedules = [
+    'api',
+    'schedules',
+    'set-schedule-target-default-state',
+    '--target-uri',
+    'homey:device:fixture',
+  ];
+  for (const command of [portal, schedules]) {
+    for (const value of ['null', '[]']) {
+      const result = execute(...command, '--body', value);
+      assert.equal(result.status, 1);
+      assert.match(JSON.parse(result.stdout).error, /Invalid object value for --body/);
+    }
+  }
+
+  const target = ['--token', 'fixture', '--address', 'http://office.invalid'];
+  assert.deepEqual(run(...portal, ...target, '--body', '{"doubleTap":null}'), { doubleTap: null });
+  assert.deepEqual(run(...schedules, ...target, '--body', '{"onoff":true}'), { onoff: true });
+  assert.equal(requests().length, 2);
+});
+
+test('Matter rejects legacy version pins and sends the current node-only install request', (t) => {
+  const { execute, requests, run } = createFixture(t);
+  const command = ['api', 'matter', 'install-node-available-firmware-update', '--id', '1'];
+  const result = execute(...command, '--software-version', '42');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Matter no longer supports --software-version/);
+  const target = ['--token', 'fixture', '--address', 'http://office.invalid'];
+  assert.deepEqual(run(...command, ...target), {});
+  assert.deepEqual(requests(), ['/api/manager/matter/node/1/firmware-update']);
+});
+
 test('boolean settings reject invalid values before issuing any request', (t) => {
   const { execute, run, requests } = createFixture(t);
   const target = ['--token', 'fixture', '--address', 'http://office.invalid'];

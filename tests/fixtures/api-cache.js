@@ -57,6 +57,12 @@ Util.fetch = async (url, options, timeout) => {
 
   if (pathname === '/api/manager/schedules/schedule') return Response.json({});
   if (pathname === '/api/manager/portal/state') return Response.json({ paired: false });
+  if (pathname === '/api/manager/portal/fixture/settings' && options.method === 'POST') {
+    return Response.json(JSON.parse(options.body));
+  }
+  if (pathname === '/api/manager/matter/node/1/firmware-update' && options.method === 'POST') {
+    return Response.json(JSON.parse(options.body));
+  }
   if (pathname === '/api/manager/portal/fixture/diagnostic-report' && options.method === 'POST') {
     return Response.json({ body: JSON.parse(options.body), timeout });
   }
@@ -82,6 +88,7 @@ Util.fetch = async (url, options, timeout) => {
   if (pathname === '/api/manager/sessions/session/me') return Response.json({ id: 'session' });
 
   const echoPaths = [
+    '/api/manager/schedules/scheduletarget/homey:device:fixture/default-state',
     '/api/manager/backup/option/automaticBackupsEnabled',
     '/api/manager/updates/option/autoupdate',
     '/api/manager/google-assistant/option/enabled',

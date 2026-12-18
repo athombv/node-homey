@@ -736,6 +736,54 @@ test('a refresh 429 stops stale profile fallback and allows a new exchange after
   assert.equal((await Settings.get('homeyApi')).cacheSession.refreshRetryAfter, undefined);
 });
 
+test('a PAT publisher stops before delegation if the login changed during the build', async (t) => {
+  process.env.HOMEY_PAT = 'fixture';
+  const publisher = new AthomApi();
+  await publisher.getProfile();
+  lookup.mock.restore();
+  const request = t.mock.method(Util, 'fetch', async () => {
+    return Response.json('delegated');
+  });
+  await AthomApiStorage.clearPatSessions();
+  await assert.rejects(publisher.createDelegationToken({ audience: 'apps' }), /account changed/);
+  assert.equal(request.mock.callCount(), 0);
+});
+
+test('publishing adopts a concurrent token rotation before the first delegation request', async (t) => {
+  await Settings.set('homeyApi', { token: { access_token: 'initial', refresh_token: 'refresh' } });
+  lookup.mock.restore();
+  const paths = [];
+  let expired = false;
+  t.mock.method(Util, 'fetch', async (url, options) => {
+    const { pathname } = new URL(url);
+    paths.push(pathname);
+    if (pathname === '/oauth2/token') {
+      return Response.json({ access_token: 'renewed', refresh_token: 'rotated' });
+    }
+    if (pathname === '/delegation/token') {
+      assert.equal(options.headers.Authorization, 'Bearer renewed');
+      return Response.json('delegated');
+    }
+    if (expired && options.headers.Authorization === 'Bearer initial') {
+      return Response.json({ error: 'invalid_token' }, { status: 401 });
+    }
+    return Response.json(structuredClone(user));
+  });
+
+  const publisher = new AthomApi();
+  await publisher.getProfile();
+  expired = true;
+  await new AthomApi().getProfile({ cache: false });
+  assert.equal(await publisher.createDelegationToken({ audience: 'apps' }), 'delegated');
+  assert.deepEqual(paths, [
+    '/user/me',
+    '/user/me',
+    '/oauth2/token',
+    '/user/me',
+    '/delegation/token',
+  ]);
+});
+
 test('publishing checks for a shared refresh cooldown after building the app', async (t) => {
   await Settings.set('homeyApi', { token: { access_token: 'expired', refresh_token: 'initial' } });
   const publisher = new AthomApi();
@@ -890,6 +938,21 @@ test('permanent filesystem errors skip retries on a warm cache', async (t) => {
   assert.equal(lock.mock.callCount(), 1);
   assert.equal(lock.mock.calls[0].arguments[1].retries, undefined);
   assert.equal(lookup.mock.callCount(), 1);
+});
+
+test('logout and replacement login recover from malformed stored access tokens', async () => {
+  for (const accessToken of [42, {}]) {
+    const malformed = { token: { access_token: accessToken } };
+    await Settings.set('homeyApi', malformed);
+    await assert.rejects(new AthomApi().getProfile(), /Please log in/);
+    await new AthomApi().logout();
+    assert.deepEqual(await Settings.get('homeyApi'), {});
+
+    await Settings.set('homeyApi', malformed);
+    const store = new AthomApiStorage();
+    await store.set({ token: { access_token: 'replacement' } });
+    assert.equal((await store.get()).token.access_token, 'replacement');
+  }
 });
 
 test('malformed settings are reset by explicit logout only', async () => {
