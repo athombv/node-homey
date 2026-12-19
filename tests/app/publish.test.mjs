@@ -53,6 +53,20 @@ function mockPublishApi(t, options = {}) {
 }
 
 describe('app publish characterization', () => {
+  it('generates a publish workflow that prefers the developer token and accepts the legacy secret', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+
+    await App.addGitHubWorkflows({ appPath });
+
+    const workflow = path.join(appPath, '.github', 'workflows', 'homey-app-publish.yml');
+    const contents = await fs.readFile(workflow, 'utf8');
+    assert.ok(
+      contents.includes(
+        'personal_access_token: ${{ secrets.HOMEY_DEVELOPER_TOKEN || secrets.HOMEY_PAT }}',
+      ),
+    );
+  });
+
   it('builds the App Store payload and uploads the generated archive in headless mode', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
     const app = new App(appPath);

@@ -18,6 +18,17 @@ $ homey --help
 
 Or read the [getting started](https://apps.developer.homey.app/the-basics/getting-started) documentation.
 
+## Publishing from CI
+
+Save your personal access token from [Homey Developer Tools](https://tools.developer.homey.app/me)
+as a CI secret named `HOMEY_DEVELOPER_TOKEN`. Pass it to `homey app publish` as an environment
+variable with the same name. This token lets you publish apps through your developer account.
+A Homey API key grants access to a specific Homey.
+
+The CLI and newly generated GitHub Actions workflows use `HOMEY_PAT` when `HOMEY_DEVELOPER_TOKEN`
+is unset or empty. Both names accept the same token. Existing workflows can keep using
+`HOMEY_PAT` until you update their secret references.
+
 ## Testing
 
 Run the hermetic test suite without a Homey, account credentials, network access, or Docker:
