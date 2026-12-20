@@ -80,6 +80,16 @@ describe('ApiCommandDefinition', () => {
     assert.strictEqual(manager.operations.delete.availability, HOMEY_API_AVAILABILITY.CLOUD);
   });
 
+  it('keeps private SDK operations out of generated commands', () => {
+    const system = getHomeyManagerDefinition('system');
+    const ids = system.operations.map((operation) => {
+      return operation.id;
+    });
+
+    assert.ok(ids.includes('ping'));
+    assert.ok(!ids.includes('startProfile'));
+  });
+
   it('marks known whitelisted operations with platform availability', () => {
     const apiManager = getHomeyManagerDefinition('api');
     const systemManager = getHomeyManagerDefinition('system');

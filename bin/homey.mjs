@@ -220,6 +220,11 @@ await yargs(normalizedArgs)
   .version('version', 'Show version number', pkg.version)
   .alias('version', 'v')
   .global(['version', 'v'], false)
+  .option('usb', {
+    type: 'boolean',
+    default: process.env.HOMEY_USB === '1',
+    description: 'Enable USB discovery (HOMEY_USB=1). Use --no-usb to disable it.',
+  })
   .option('discovery-strategies', {
     type: 'string',
     requiresArg: true,
@@ -237,6 +242,7 @@ await yargs(normalizedArgs)
     },
   })
   .middleware((argv) => {
+    AthomApi.usbDiscovery = argv.usb;
     AthomApi.discoveryStrategies = argv.discoveryStrategies;
   })
   .commandDir('./cmds', {

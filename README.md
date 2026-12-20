@@ -18,6 +18,14 @@ $ homey --help
 
 Or read the [getting started](https://apps.developer.homey.app/the-basics/getting-started) documentation.
 
+## Connecting to Homey
+
+The CLI caches your profile and Homey list for five minutes. Run `homey list --refresh`
+or `homey whoami --refresh` to update both. If you hit a rate limit, wait a minute before retrying.
+
+USB discovery is off by default. Use `--usb` for one command, such as `homey app run --usb`,
+or set `HOMEY_USB=1` for your shell session. Use `--no-usb` to override it.
+
 ## Publishing from CI
 
 Save your personal access token from [Homey Developer Tools](https://tools.developer.homey.app/me)
