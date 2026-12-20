@@ -43,7 +43,7 @@ This workflow uses a runner-only version. It creates no Git refs or public npm v
 A live alpha run publishes the checked tarball from `develop` and pushes an annotated
 tag on a version commit whose parent is the chosen source commit. The version commit
 updates both manifests without disturbing a beta already on `develop`.
-No promotion PR, GitHub Release or Slack notification is created.
+No promotion PR or GitHub Release is created. Slack reports alpha availability.
 
 ## Beta releases
 
@@ -70,8 +70,7 @@ When ready for stable, select `stable` and `auto` on `develop`.
    request to be opened. Either action may happen first.
 6. Review and merge the production pull request. The production workflow verifies the published
    release again before publishing the matching version to npm with the `latest` dist-tag. After a
-   successful stable publish, it posts the GitHub Release changelog to the development notifications
-   Slack channel.
+   successful stable publish, it posts the GitHub Release changelog to the Developer Platform testing channel.
 
 CI checks the release branch still points to the tagged commit. For both promotion PRs,
 the source and the resulting merge must match the tagged contents. Avoid using **Update
@@ -97,9 +96,15 @@ Homey CLI, Homey API and Homey MCP together.
 
 ## Slack notifications
 
-Only a new stable publication sends an automatic announcement. Alpha and beta
-publishing, branch builds, dry runs and retries of an already published package
-are silent.
+Each successful new npm upload sends a one-line deployment notice to
+`#development-notifications`. Dry runs, branch builds and retries that skip
+the upload send nothing. The deployment notice and testing announcement
+run independently. Retry only the failed notification job after checking
+the destination for a previous delivery.
+
+In `#testing-homey-developer-platform`, stable uploads get the GitHub Release
+notes and alphas get a short npm link. For a beta, select the published tag
+manually and fill in `beta_notes` with changes and a specific test request.
 
 To send a message manually, open **Actions → Release - Slack Notifications** on
 `develop`. Leave `release_tag` blank for the current production release. Enter
@@ -109,7 +114,7 @@ publishes a package or changes Git.
 | Operation                 | Destination and checks                                                                                                                                                                        |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `slack-preview` (default) | Posts a labeled preview to `#development-slack-test`. Stable previews use the GitHub Release. Prerelease previews need a matching Git tag and can precede npm publication.                    |
-| `slack-resend`            | Posts to `#development-notifications`. The version must match its Git tag and the current npm channel. Stable resends also require the production tree and a published stable GitHub Release. |
+| `slack-resend`            | Posts to `#testing-homey-developer-platform`. The version must match its Git tag and the current npm channel. Stable resends also require the production tree and a published stable GitHub Release. |
 
 Use `slack-resend` to recover a missing stable notification or deliberately
 announce a published prerelease. Check for an existing message first because
@@ -117,7 +122,8 @@ each dispatch sends a new one. The legacy `4.6.5` beta lacks a `-beta.N` suffix
 and cannot be announced as a prerelease.
 
 The workflow uses the `SLACK_HOMEY_GITHUB_APP` secret and the channel IDs in
-`SLACK_DEVELOPMENT_SLACK_TEST_CHANNEL_ID` and `SLACK_DEVELOPMENT_NOTIFICATIONS_CHANNEL_ID`.
+`SLACK_DEVELOPMENT_SLACK_TEST_CHANNEL_ID`, `SLACK_DEVELOPMENT_NOTIFICATIONS_CHANNEL_ID`
+and `SLACK_TESTING_HOMEY_DEVELOPER_PLATFORM_CHANNEL_ID`.
 
 ### Preview locally without posting
 

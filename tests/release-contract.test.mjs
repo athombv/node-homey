@@ -141,7 +141,7 @@ test('Slack defaults to a preview and passes channel routing separately from sel
   );
   assert.equal(
     render.env.SLACK_PRODUCTION_CHANNEL_ID,
-    '${{ vars.SLACK_DEVELOPMENT_NOTIFICATIONS_CHANNEL_ID }}',
+    '${{ vars.SLACK_TESTING_HOMEY_DEVELOPER_PLATFORM_CHANNEL_ID }}',
   );
 });
 
@@ -213,4 +213,82 @@ test('Slack trims the selected channel and rejects invalid destinations before d
   assert.throws(() => {
     payload('slack-resend', 'CTEST123', 'CONE CTWO');
   });
+});
+
+test('only successful npm uploads expose a version for the Slack jobs', () => {
+  const { deployment, announcement, publish } = release.jobs;
+  const jobs = alphaOnly ? [alpha] : [alpha, publish];
+  for (const job of jobs) {
+    const uploads = job.steps.filter(({ run }) => {
+      return run?.startsWith('npm publish ') && !run.includes('--dry-run');
+    });
+    assert.ok(uploads.length > 0);
+    for (const upload of uploads) {
+      assert.match(upload.if, /steps.package_status.outputs.publish == 'true'/);
+      assert.ok(job.outputs.published_version.includes(`steps.${upload.id}.outcome == 'success'`));
+    }
+    assert.doesNotMatch(JSON.stringify(job), /SLACK_HOMEY_GITHUB_APP/);
+  }
+
+  const expectedNeeds = alphaOnly ? 'publish' : ['alpha', 'publish'];
+  assert.deepEqual(deployment.needs, expectedNeeds);
+  assert.deepEqual(announcement.needs, expectedNeeds);
+  assert.equal(
+    deployment.steps[0].env.CHANNEL,
+    '${{ vars.SLACK_DEVELOPMENT_NOTIFICATIONS_CHANNEL_ID }}',
+  );
+  assert.ok(deployment.steps[1].with.payload.includes('steps.destination.outputs.channel'));
+  assert.doesNotMatch(deployment.steps[1].with.payload, /changelog|release.body/i);
+
+  const prepare = step(announcement.steps, 'node .github/slack/release.mjs');
+  assert.equal(
+    prepare.env.CHANNEL,
+    '${{ vars.SLACK_TESTING_HOMEY_DEVELOPER_PLATFORM_CHANNEL_ID }}',
+  );
+  for (const job of [deployment, announcement]) {
+    assert.ok(job.if.includes("needs.publish.outputs.published_version != ''"));
+    if (!alphaOnly) assert.ok(job.if.includes("needs.alpha.outputs.published_version != ''"));
+  }
+  if (!alphaOnly) {
+    assert.match(
+      announcement.if,
+      /github.ref == 'refs\/heads\/production' && needs.publish.outputs/,
+    );
+    assert.doesNotMatch(deployment.if, /github.ref/);
+  }
+});
+
+test('the automatic alpha uses the short message and the new testing channel', (t) => {
+  if (
+    !process.env.CI &&
+    (spawnSync('jq', ['--version']).status !== 0 || spawnSync('bash', ['--version']).status !== 0)
+  ) {
+    t.skip('Requires the workflow runner tools bash and jq');
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'homey-alpha-'));
+  t.after(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const output = join(dir, 'deployment-output');
+  const normalize = release.jobs.deployment.steps[0];
+  execFileSync('bash', ['-ec', normalize.run], {
+    env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, CHANNEL: 'CDEPLOY ' },
+  });
+  assert.equal(readFileSync(output, 'utf8'), 'channel=CDEPLOY\n');
+  const prepare = step(release.jobs.announcement.steps, 'node .github/slack/release.mjs');
+  execFileSync('bash', ['-ec', prepare.run], {
+    cwd: root,
+    env: {
+      PATH: process.env.PATH,
+      RUNNER_TEMP: dir,
+      VERSION: '1.2.3-alpha.4',
+      CHANNEL: 'CPLATFORM',
+    },
+  });
+  const payload = JSON.parse(readFileSync(join(dir, 'slack-release-notification.json'), 'utf8'));
+  assert.equal(payload.channel, 'CPLATFORM');
+  assert.equal(payload.blocks.length, 1);
+  assert.ok(payload.text.includes(`https://www.npmjs.com/package/${name}/v/1.2.3-alpha.4`));
+  assert.doesNotMatch(payload.text, /Preview|changelog/i);
 });

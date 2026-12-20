@@ -102,7 +102,10 @@ export async function selectAnnouncement(
     return {
       tagName,
       url: `https://github.com/${GITHUB_REPOSITORY}/tree/${tagName}`,
-      body: `This is ${article} ${channel} build. Use the exact version below to try it.`,
+      body:
+        channel === 'beta' && env.BETA_NOTES?.trim()
+          ? env.BETA_NOTES.trim()
+          : `This is ${article} ${channel} build. Use the exact version below to try it.`,
     };
   }
 
