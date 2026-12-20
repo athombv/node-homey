@@ -288,7 +288,31 @@ test('the automatic alpha uses the short message and the new testing channel', (
   });
   const payload = JSON.parse(readFileSync(join(dir, 'slack-release-notification.json'), 'utf8'));
   assert.equal(payload.channel, 'CPLATFORM');
+  assert.equal(payload.username, 'Homey Developer Platform');
+  assert.match(payload.icon_url, /^https:\/\/raw\.githubusercontent\.com\/athombv\/node-homey\//);
   assert.equal(payload.blocks.length, 1);
   assert.ok(payload.text.includes(`https://www.npmjs.com/package/${name}/v/1.2.3-alpha.4`));
   assert.doesNotMatch(payload.text, /Preview|changelog/i);
+});
+
+test('the dashboard follows npm deployments, including betas, independently of Slack delivery', () => {
+  const { dashboard, deployment } = release.jobs;
+  assert.equal(dashboard.if, deployment.if);
+  assert.deepEqual(dashboard.needs, deployment.needs);
+  assert.equal(dashboard.uses, './.github/workflows/platform-refresh.yml');
+  assert.ok(dashboard.with.version.includes('needs.publish.outputs.published_version'));
+  if (!alphaOnly)
+    assert.ok(dashboard.with.version.includes('needs.alpha.outputs.published_version'));
+
+  const { dispatch } = workflow('platform-refresh').jobs;
+  assert.equal(dispatch.steps.length, 1);
+  const [send] = dispatch.steps;
+  assert.equal(send.uses, undefined);
+  assert.ok(
+    send.run.includes(
+      'repos/athombv/homey-developer-platform/actions/workflows/dashboard.yml/dispatches',
+    ),
+  );
+  assert.ok(send.run.includes(`published="${name}@$VERSION"`));
+  assert.ok(send.run.includes('-f ref=master'));
 });
