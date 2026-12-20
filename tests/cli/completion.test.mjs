@@ -1,6 +1,7 @@
 import assert from 'node:assert';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -44,7 +45,8 @@ describe('CLI completion', () => {
       `Expected exit code 0 for "homey --version", got ${result.status}.\nSTDERR:\n${result.stderr}\nSTDOUT:\n${result.stdout}`,
     );
 
-    assert.match(result.stdout, /^[0-9]+\.[0-9]+\.[0-9]+\s*$/);
+    const manifest = JSON.parse(readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+    assert.strictEqual(result.stdout.trim(), manifest.version);
     assert.doesNotMatch(result.stdout, /homey update check failed/);
     assert.doesNotMatch(result.stderr, /homey update check failed/);
   });
