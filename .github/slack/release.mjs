@@ -6,17 +6,21 @@ const { name: packageName } = JSON.parse(
 
 export function render(release, { isPreview = false, actor = 'homey-bot' } = {}) {
   const packageVersion = release.tagName.replace(/^v/, '');
+  const isPrerelease = /-(alpha|beta)\.\d+$/.test(packageVersion);
   const npmUrl = `https://www.npmjs.com/package/${packageName}/v/${packageVersion}`;
-  const releaseAuthor = release.author?.login || actor;
-  const releaseAuthorUrl = `https://github.com/${releaseAuthor}`;
-  const repositoryUrl = release.url.split('/releases/tag/')[0];
+  const attribution = isPrerelease ? 'Announced by' : 'Published by';
+  const user = isPrerelease ? actor : release.author?.login || actor;
+  const repositoryUrl = release.url.split(/\/(?:releases\/tag|tree)\//)[0];
   const repository = new URL(repositoryUrl).pathname.slice(1);
-  const githubNotes = release.body?.trim() || 'No release notes were provided.';
+  const fallback = isPrerelease
+    ? 'No prerelease notes were provided.'
+    : 'No release notes were provided.';
+  const githubNotes = release.body?.trim() || fallback;
   const slackNotes = githubNotes.replace(/^\*\*Full Changelog\*\*:/m, '**Full diff**:');
-  const notes = truncateMarkdown(slackNotes, release.url);
-  const heading = isPreview
-    ? `🧪 Preview: Homey CLI v${packageVersion} released`
-    : `🚀 Homey CLI v${packageVersion} released`;
+  const notes = truncateMarkdown(slackNotes, release.url, { isPrerelease });
+  const title = `Homey CLI v${packageVersion}`;
+  const outcome = isPrerelease ? 'published to npm' : 'released';
+  const heading = isPreview ? `🧪 Preview: ${title}` : `🚀 ${title} ${outcome}`;
 
   return {
     text: isPreview
@@ -36,7 +40,7 @@ export function render(release, { isPreview = false, actor = 'homey-bot' } = {})
         elements: [
           {
             type: 'mrkdwn',
-            text: `<${repositoryUrl}|${repository}>  •  <${npmUrl}|${packageName}@${packageVersion}>  •  Published by <${releaseAuthorUrl}|@${releaseAuthor}>`,
+            text: `<${repositoryUrl}|${repository}>  •  <${npmUrl}|${packageName}@${packageVersion}>  •  ${attribution} <https://github.com/${user}|@${user}>`,
           },
         ],
       },
@@ -58,7 +62,7 @@ export function render(release, { isPreview = false, actor = 'homey-bot' } = {})
         elements: [
           {
             type: 'button',
-            text: { type: 'plain_text', text: 'GitHub Release' },
+            text: { type: 'plain_text', text: isPrerelease ? 'Source tag' : 'GitHub Release' },
             url: release.url,
           },
           {
@@ -72,13 +76,14 @@ export function render(release, { isPreview = false, actor = 'homey-bot' } = {})
   };
 }
 
-function truncateMarkdown(markdown, releaseUrl) {
+function truncateMarkdown(markdown, releaseUrl, { isPrerelease }) {
   const maxMarkdownLength = 11_500;
   if (markdown.length <= maxMarkdownLength) {
     return markdown;
   }
 
-  const suffix = `\n\n_[Changelog truncated. View the complete release notes](${releaseUrl})._`;
+  const link = isPrerelease ? 'View the source tag' : 'View the complete release notes';
+  const suffix = `\n\n_[Changelog truncated. ${link}](${releaseUrl})._`;
   const maxContentLength = maxMarkdownLength - suffix.length;
   let splitAt = markdown.lastIndexOf('\n', maxContentLength);
   if (splitAt < maxContentLength / 2) {

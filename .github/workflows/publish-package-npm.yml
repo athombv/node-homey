@@ -1,52 +1,175 @@
-name: Release - Publish to npm
+name: Release - Create Version
 
 on:
   workflow_dispatch:
+    inputs:
+      channel:
+        description: Release channel
+        type: choice
+        required: true
+        default: alpha
+        options:
+          - alpha
+          - beta
+          - stable
+      version:
+        description: Version selection
+        type: choice
+        required: true
+        default: auto
+        options:
+          - auto
+          - patch
+          - minor
+          - major
+          - exact
+      target_version:
+        description: Exact target only (X.Y.Z, X.Y.Z-alpha.N or X.Y.Z-beta.N)
+        type: string
+        required: false
+      dry_run:
+        description: Validate and pack without publishing or changing Git
+        type: boolean
+        default: true
   push:
     branches:
       - testing
       - production
 
 permissions:
-  id-token: write
   contents: read
 
+concurrency:
+  group: npm-publish-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  publish:
-    name: Publish
+  source:
+    name: Require a release from develop
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout git repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      # Setup
-      - name: Set up node
-        uses: actions/setup-node@v4
-        with:
-          node-version-file: '.nvmrc'
-          registry-url: 'https://npm.pkg.github.com'
-
-      # Sets package.json name and version as step outputs.
-      - name: Get Package Info
-        id: package
+      - name: Check release source
         run: |
-          NAME="$(node -p "require('./package.json').name")"
-          VERSION="$(node -p "require('./package.json').version")"
-
-          echo "name=$NAME" >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-
-      - name: Verify package configuration
-        run: |
-          if ! jq --exit-status '.files | type == "array" and length > 0' package.json >/dev/null; then
-            echo "Missing 'files' array in package.json."
+          if [ "$GITHUB_REF" != "refs/heads/develop" ]; then
+            echo "::error::Select develop to create a release. For other branches run Development - Build Branch."
             exit 1
           fi
 
+  version:
+    needs: source
+    if: inputs.channel == 'beta' || inputs.channel == 'stable'
+    uses: ./.github/workflows/npm-version.yml
+    with:
+      channel: ${{ inputs.channel }}
+      version: ${{ inputs.version }}
+      target_version: ${{ inputs.target_version }}
+      dry_run: ${{ inputs.dry_run }}
+    secrets:
+      HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN: ${{ secrets.HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN }}
+
+  alpha:
+    needs: source
+    name: Alpha from develop
+    if: inputs.channel == 'alpha'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: ${{ !inputs.dry_run }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          registry-url: 'https://registry.npmjs.org'
+      - run: npm ci --ignore-scripts --audit=false
+
+      - name: Restore version for a retry
+        if: github.run_attempt != 1
+        uses: actions/cache/restore@v5
+        with:
+          key: alpha-version-${{ github.run_id }}
+          path: release/alpha-version.json
+          fail-on-cache-miss: true
+      - name: Prepare alpha version
+        id: release
+        env:
+          VERSION_ACTION: ${{ inputs.version }}
+          TARGET_VERSION: ${{ inputs.target_version }}
+        run: node scripts/alpha-release.mjs prepare
+      - name: Save version for retries
+        if: github.run_attempt == 1
+        uses: actions/cache/save@v5
+        with:
+          key: alpha-version-${{ github.run_id }}
+          path: release/alpha-version.json
+
+      - name: Validate release
+        id: tarball
+        uses: ./.github/actions/validate-release
+      - name: Check published package contents
+        id: package_status
+        env:
+          PACKAGE_TARBALL: ${{ steps.tarball.outputs.path }}
+        run: node scripts/alpha-release.mjs status
+      - name: Validate publication
+        if: steps.package_status.outputs.publish == 'true'
+        env:
+          PACKAGE_TARBALL: ${{ steps.tarball.outputs.path }}
+        run: npm publish "$PACKAGE_TARBALL" --dry-run --tag alpha --registry https://registry.npmjs.org
+
+      - name: Prepare isolated alpha commit and tag
+        if: ${{ !inputs.dry_run && steps.release.outputs.already_published == 'false' }}
+        id: git_release
+        env:
+          UPDATE_DEVELOP: 'false'
+          PUBLISH_NEEDED: ${{ steps.package_status.outputs.publish }}
+        run: |
+          git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          node scripts/alpha-release.mjs prepare-git
+      - name: Publish alpha package
+        if: ${{ !inputs.dry_run && steps.package_status.outputs.publish == 'true' }}
+        env:
+          PACKAGE_TARBALL: ${{ steps.tarball.outputs.path }}
+        run: npm publish "$PACKAGE_TARBALL" --tag alpha --registry https://registry.npmjs.org
+      - name: Push alpha tag
+        if: steps.git_release.outputs.push == 'true'
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: git push origin "refs/tags/v$VERSION"
+
+      - name: Summarize alpha release
+        env:
+          DIST_TAG: alpha
+          DRY_RUN: ${{ inputs.dry_run }}
+          PUBLISH_NEEDED: ${{ steps.package_status.outputs.publish }}
+          GIT_RELEASE: ${{ steps.git_release.outcome == 'success' }}
+        run: node scripts/release-summary.mjs
+
+  eligibility:
+    name: Verify promoted contents
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      dist_tag: ${{ steps.package.outputs.dist_tag }}
+      version: ${{ steps.package.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+      - name: Require a matching tag and version
+        id: package
+        run: node scripts/promoted-release.mjs check
       - name: Verify published GitHub Release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/production'
+        if: steps.package.outputs.dist_tag == 'latest'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: v${{ steps.package.outputs.version }}
@@ -73,77 +196,45 @@ jobs:
             exit 1
           fi
 
-          if ! git rev-parse --verify "$RELEASE_TAG^{commit}" >/dev/null 2>&1; then
-            echo "::error::Git tag $RELEASE_TAG does not exist."
-            exit 1
-          fi
-
-          TAG_VERSION="$(git show "$RELEASE_TAG:package.json" | node -e "let json = ''; process.stdin.on('data', chunk => { json += chunk; }); process.stdin.on('end', () => { process.stdout.write(JSON.parse(json).version); });")"
-
-          if [ "$TAG_VERSION" != "${RELEASE_TAG#v}" ]; then
-            echo "::error::Git tag $RELEASE_TAG contains package version $TAG_VERSION."
-            exit 1
-          fi
-
-          if ! git diff --quiet "$RELEASE_TAG^{tree}" "$GITHUB_SHA^{tree}"; then
-            echo "::error::Production contents do not match the tagged $RELEASE_TAG release contents."
-            exit 1
-          fi
-
-      - name: Install dependencies
-        run: npm ci --ignore-scripts --audit=false
+  publish:
+    name: Publish to npm
+    needs: eligibility
+    if: needs.eligibility.outputs.dist_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      DIST_TAG: ${{ needs.eligibility.outputs.dist_tag }}
+      VERSION: ${{ needs.eligibility.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - run: npm ci --ignore-scripts --audit=false
+      - name: Validate release
+        id: tarball
+        uses: ./.github/actions/validate-release
+      - name: Check published package contents
+        id: package_status
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN }}
-
-      - name: Build
+          PACKAGE_TARBALL: ${{ steps.tarball.outputs.path }}
         run: |
-          if jq --exit-status '.scripts | has("build")' package.json; then
-            echo "'npm run build' does exist. Building..."
-            npm run build
-          else
-            echo "'npm run build' does not exist. Skipping build..."
-          fi
-
-      - name: Configure NPM for publish
-        run: |
-          cat <<EOF > "$NPM_CONFIG_USERCONFIG"
-          registry=https://registry.npmjs.org/
-          EOF
-
-      - name: Publish dry run
-        if: github.event_name == 'workflow_dispatch'
-        run: npm publish --dry-run --tag beta --registry https://registry.npmjs.org
-
-      - name: Check stable package status
-        if: github.event_name == 'push' && github.ref == 'refs/heads/production'
-        id: stable_package
-        env:
-          PACKAGE_NAME: ${{ steps.package.outputs.name }}
-          PACKAGE_VERSION: ${{ steps.package.outputs.version }}
-        run: |
-          set -euo pipefail
-
-          PUBLISHED_GIT_HEAD="$(npm view "$PACKAGE_NAME@$PACKAGE_VERSION" gitHead --registry https://registry.npmjs.org 2>/dev/null || true)"
-
-          if [ -z "$PUBLISHED_GIT_HEAD" ]; then
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if [ "$PUBLISHED_GIT_HEAD" != "$GITHUB_SHA" ]; then
-            echo "::error::$PACKAGE_NAME@$PACKAGE_VERSION already exists on npm from commit $PUBLISHED_GIT_HEAD."
-            exit 1
-          fi
-
-          echo "publish=false" >> "$GITHUB_OUTPUT"
+          git diff --exit-code HEAD
+          node scripts/promoted-release.mjs status
 
       - name: Prepare Slack release notification
-        if: github.event_name == 'push' && github.ref == 'refs/heads/production' && steps.stable_package.outputs.publish == 'true'
+        if: env.DIST_TAG == 'latest' && steps.package_status.outputs.publish == 'true'
         id: slack_release
         env:
           GH_TOKEN: ${{ github.token }}
           SLACK_CHANNEL_ID: ${{ vars.SLACK_DEVELOPMENT_NOTIFICATIONS_CHANNEL_ID }}
-          RELEASE_TAG: v${{ steps.package.outputs.version }}
+          RELEASE_TAG: v${{ env.VERSION }}
           SLACK_TOKEN: ${{ secrets.SLACK_HOMEY_GITHUB_APP }}
         run: |
           set -euo pipefail
@@ -167,19 +258,22 @@ jobs:
 
           echo "payload_path=$SLACK_PAYLOAD_PATH" >> "$GITHUB_OUTPUT"
 
-      - name: Publish stable package
-        if: github.event_name == 'push' && github.ref == 'refs/heads/production' && steps.stable_package.outputs.publish == 'true'
-        run: npm publish --registry https://registry.npmjs.org
+      - name: Publish package
+        if: steps.package_status.outputs.publish == 'true'
+        env:
+          PACKAGE_TARBALL: ${{ steps.tarball.outputs.path }}
+        run: npm publish "$PACKAGE_TARBALL" --tag "$DIST_TAG" --registry https://registry.npmjs.org
+
+      - name: Summarize publication
+        env:
+          PUBLISH_NEEDED: ${{ steps.package_status.outputs.publish }}
+        run: node scripts/release-summary.mjs
 
       - name: Notify Slack of stable release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/production' && steps.stable_package.outputs.publish == 'true'
+        if: env.DIST_TAG == 'latest' && steps.package_status.outputs.publish == 'true'
         uses: slackapi/slack-github-action@v4.0.0
         with:
           errors: true
           method: chat.postMessage
           token: ${{ secrets.SLACK_HOMEY_GITHUB_APP }}
           payload-file-path: ${{ steps.slack_release.outputs.payload_path }}
-
-      - name: Publish (beta)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/testing'
-        run: npm publish --tag beta --registry https://registry.npmjs.org
