@@ -60,36 +60,49 @@ test('oversized changelogs link back to the complete release within the markdown
   assert.ok(notes.includes(release.url));
 });
 
-for (const channel of ['alpha', 'beta']) {
-  test(`${channel} notifications link to the source tag and credit the announcer`, () => {
-    const fixture = new URL(`.github/slack/fixtures/${channel}.json`, root);
-    const prerelease = JSON.parse(readFileSync(fixture, 'utf8'));
-    const version = prerelease.tagName.slice(1);
-    const actor = 'maintainer';
-    const message = render(prerelease, { actor });
-    const preview = render(prerelease, { actor, isPreview: true });
+test(`beta notifications link to the source tag and credit the announcer`, () => {
+  const fixture = new URL(`.github/slack/fixtures/beta.json`, root);
+  const prerelease = JSON.parse(readFileSync(fixture, 'utf8'));
+  const version = prerelease.tagName.slice(1);
+  const actor = 'maintainer';
+  const message = render(prerelease, { actor });
+  const preview = render(prerelease, { actor, isPreview: true });
 
-    assert.equal(message.channel, undefined);
-    assert.equal(
-      message.text,
-      `athombv/node-homey: homey@${version} was published to npm. ${prerelease.url}`,
-    );
-    assert.equal(message.blocks[0].text.text, `🚀 Homey CLI v${version} published to npm`);
-    assert.equal(preview.blocks[0].text.text, `🧪 Preview: Homey CLI v${version}`);
-    assert.match(preview.text, /^\[TEST\]/);
-    assert.deepEqual(preview.blocks.slice(1), message.blocks.slice(1));
+  assert.equal(message.channel, undefined);
+  assert.equal(
+    message.text,
+    `athombv/node-homey: homey@${version} was published to npm. ${prerelease.url}`,
+  );
+  assert.equal(message.blocks[0].text.text, `🚀 Homey CLI v${version} published to npm`);
+  assert.equal(preview.blocks[0].text.text, `🧪 Preview: Homey CLI v${version}`);
+  assert.match(preview.text, /^\[TEST\]/);
+  assert.deepEqual(preview.blocks.slice(1), message.blocks.slice(1));
 
-    const [, context, , notes, , install, actions] = message.blocks;
-    assert.ok(
-      context.elements[0].text.includes('Announced by <https://github.com/maintainer|@maintainer>'),
-    );
-    assert.equal(notes.text, prerelease.body);
-    assert.ok(install.text.text.includes(`npm install --global homey@${version}`));
-    assert.equal(actions.elements[0].text.text, 'Source tag');
-    assert.equal(actions.elements[0].url, prerelease.url);
-    assert.equal(actions.elements[1].url, `https://www.npmjs.com/package/homey/v/${version}`);
+  const [, context, , notes, , install, actions] = message.blocks;
+  assert.ok(
+    context.elements[0].text.includes('Announced by <https://github.com/maintainer|@maintainer>'),
+  );
+  assert.equal(notes.text, prerelease.body);
+  assert.ok(install.text.text.includes(`npm install --global homey@${version}`));
+  assert.equal(actions.elements[0].text.text, 'Source tag');
+  assert.equal(actions.elements[0].url, prerelease.url);
+  assert.equal(actions.elements[1].url, `https://www.npmjs.com/package/homey/v/${version}`);
 
-    const empty = render({ ...prerelease, body: '' });
-    assert.equal(empty.blocks[3].text, 'No prerelease notes were provided.');
-  });
-}
+  const empty = render({ ...prerelease, body: '' });
+  assert.equal(empty.blocks[3].text, 'No prerelease notes were provided.');
+});
+
+test('alpha availability stays compact in previews and announcements', () => {
+  const tagName = 'v1.2.3-alpha.4';
+  const release = { tagName, body: 'Do not post this changelog' };
+  for (const isPreview of [true, false]) {
+    const payload = render(release, { isPreview });
+    assert.equal(payload.text.startsWith('[TEST]'), isPreview);
+    assert.ok(payload.text.includes('Homey CLI v1.2.3-alpha.4'));
+    assert.equal(payload.blocks.length, 1);
+    assert.equal(payload.blocks[0].text.verbatim, true);
+    assert.equal(payload.blocks[0].text.text, payload.text);
+    assert.doesNotMatch(JSON.stringify(payload), /Do not post|github.com/);
+    assert.equal(payload.unfurl_links, false);
+  }
+});

@@ -8,6 +8,17 @@ export function render(release, { isPreview = false, actor = 'homey-bot' } = {})
   const packageVersion = release.tagName.replace(/^v/, '');
   const isPrerelease = /-(alpha|beta)\.\d+$/.test(packageVersion);
   const npmUrl = `https://www.npmjs.com/package/${packageName}/v/${packageVersion}`;
+  if (/-alpha\.\d+$/.test(packageVersion)) {
+    const prefix = isPreview ? '[TEST] Preview' : '🧪 Alpha available';
+    const text = `${prefix} · <${npmUrl}|Homey CLI v${packageVersion}>`;
+    return {
+      text,
+      blocks: [{ type: 'section', text: { type: 'mrkdwn', verbatim: true, text } }],
+      unfurl_links: false,
+      unfurl_media: false,
+    };
+  }
+
   const attribution = isPrerelease ? 'Announced by' : 'Published by';
   const user = isPrerelease ? actor : release.author?.login || actor;
   const repositoryUrl = release.url.split(/\/(?:releases\/tag|tree)\//)[0];

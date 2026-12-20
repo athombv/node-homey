@@ -99,6 +99,8 @@ test('tagged beta preview needs no GitHub Release and resend verifies npm', asyn
   await assert.rejects(select(), /Cannot verify/);
   publish('beta', '2.0.0-beta.1');
   assert.deepEqual(await select(), preview);
+  env.BETA_NOTES = 'Try discovery with two devices.';
+  assert.equal((await select()).body, env.BETA_NOTES);
   publish('beta', '2.0.0-beta.2');
   await assert.rejects(select(), /current npm beta/);
   registry.name = 'other';
@@ -127,6 +129,8 @@ test('MCP preview uses its checked-out alpha and resend requires an explicit cur
   await assert.rejects(select(), /only supports alpha/);
   env.RELEASE_TAG = preview.tagName;
   publish('alpha', '0.0.0-alpha.19');
+  assert.deepEqual(await select(), preview);
+  env.BETA_NOTES = 'Try discovery with two devices.';
   assert.deepEqual(await select(), preview);
 });
 
