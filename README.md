@@ -64,7 +64,8 @@ authentication, even with a saved session and an outdated LAN address. Explicit
 `--discovery-strategies` take precedence for account authentication.
 
 The CLI stores these entries in `api-cache.json` next to `settings.json`. Login and logout
-clear the cache. OAuth and each distinct `HOMEY_PAT` use separate Homey sessions. On upgrade,
+clear the cache. OAuth and each distinct developer token use separate Homey sessions. The
+same token shares its session across `HOMEY_DEVELOPER_TOKEN` and `HOMEY_PAT`. On upgrade,
 the CLI renews older Homey sessions whose owner cannot be verified. Concurrent commands
 share OAuth refreshes and save Homey sessions under a settings lock. If the cache
 cannot be cleared, logout reports the failure. Run `homey logout` again after restoring
@@ -109,6 +110,17 @@ entries such as `--value '[{"date":"2026-07-12","watts":1300}]'` or clear it
 with `--value null`. For string-valued capabilities, `--value null` preserves the
 literal text `null`. Legacy weather and energy commands remain available for
 Homeys that support those endpoints.
+
+## Publishing from CI
+
+Save your personal access token from [Homey Developer Tools](https://tools.developer.homey.app/me)
+as a CI secret named `HOMEY_DEVELOPER_TOKEN`. Pass it to `homey app publish` as an environment
+variable with the same name. This token lets you publish apps through your developer account.
+A Homey API key grants access to a specific Homey.
+
+The CLI and newly generated GitHub Actions workflows use `HOMEY_PAT` when `HOMEY_DEVELOPER_TOKEN`
+is unset or empty. Both names accept the same token. Existing workflows can keep using
+`HOMEY_PAT` until you update their secret references.
 
 ## Testing
 

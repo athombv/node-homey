@@ -24,6 +24,7 @@ function createFixture(t, { token = { access_token: 'oauth-secret' }, usb = '' }
   function execute(...args) {
     return runHomey([...args, '--json'], home, {
       env: {
+        HOMEY_DEVELOPER_TOKEN: '',
         HOMEY_PAT: '',
         HOMEY_USB: usb,
         NODE_OPTIONS: '--require=./tests/fixtures/api-cache.js',
@@ -376,6 +377,7 @@ for (const mode of ['OAuth', 'PAT']) {
     const env = {
       ...process.env,
       HOMEY_HOME: home,
+      HOMEY_DEVELOPER_TOKEN: '',
       HOMEY_PAT: mode === 'PAT' ? 'pat-secret' : '',
       HOMEY_SKIP_STARTUP_NOTIFIERS: '1',
       NO_UPDATE_NOTIFIER: '1',

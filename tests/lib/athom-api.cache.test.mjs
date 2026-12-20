@@ -48,7 +48,9 @@ const user = {
 };
 
 beforeEach((t) => {
-  const pat = process.env.HOMEY_PAT;
+  const originalEnv = process.env;
+  process.env = { ...originalEnv };
+  delete process.env.HOMEY_DEVELOPER_TOKEN;
   delete process.env.HOMEY_PAT;
   const tokenHash = createHash('sha256').update('oauth-secret').digest('hex');
   const home = createIsolatedHomeyHome({
@@ -76,8 +78,7 @@ beforeEach((t) => {
   });
 
   t.after(() => {
-    if (pat === undefined) delete process.env.HOMEY_PAT;
-    else process.env.HOMEY_PAT = pat;
+    process.env = originalEnv;
     removeHomeyHome(home);
   });
 });
@@ -269,6 +270,21 @@ test('isolates OAuth and PAT profiles and Homey sessions even for a shared Homey
   process.env.HOMEY_PAT = 'other';
   await new AthomApi().getProfile();
   assert.equal(lookup.mock.callCount(), 3);
+});
+
+test('the selected developer token shares its cooldown across both environment names', async () => {
+  process.env.HOMEY_PAT = 'legacy';
+  process.env.HOMEY_DEVELOPER_TOKEN = 'preferred';
+  lookup.mock.mockImplementationOnce(async () => {
+    throw new APIError('Too many requests', 429);
+  });
+  await assert.rejects(new AthomApi().getProfile(), { statusCode: 429 });
+
+  delete process.env.HOMEY_DEVELOPER_TOKEN;
+  await new AthomApi().getProfile();
+  process.env.HOMEY_PAT = 'preferred';
+  await assert.rejects(new AthomApi().getProfile(), { statusCode: 429 });
+  assert.equal(lookup.mock.callCount(), 2);
 });
 
 test('only SDK refreshes preserve the OAuth cache key across credential changes', async () => {
