@@ -1,13 +1,64 @@
 # Releasing Homey CLI
 
-The version workflow supports stable releases from `develop` and testing releases from branches
-other than `master` and `production`. Start it from **Actions → Update Package Version**, select the
-source branch, and choose a major, minor, or patch bump. Direct version bumps on the two promotion
-branches are rejected.
+Open **Actions → Release - Create Version**, select `develop`, and choose a channel.
+Leave **Validate and pack without publishing or changing Git** enabled for a dry run.
+Review the selected version and source commit before disabling it. Normal development
+merges never publish. A dry run does not reserve a version or test publishing authentication.
+
+| Channel  | Result when dry run is off                                                                                        |
+| -------- | ----------------------------------------------------------------------------------------------------------------- |
+| `alpha`  | Publish `X.Y.Z-alpha.N` to npm `alpha` and tag an isolated version commit. Leave `develop` unchanged.             |
+| `beta`   | Commit `X.Y.Z-beta.N` on `develop` and tag it. Promote the tagged contents to `testing` to publish to npm `beta`. |
+| `stable` | Commit and tag `X.Y.Z` on `develop`. Start the existing approvals for npm `latest`.                               |
+
+## Choosing a version
+
+- `auto` continues the current prerelease core, or selects the next free patch after
+  a stable version. Stable finalizes a prerelease by dropping its suffix.
+- `patch`, `minor` and `major` bump the corresponding component of the version core.
+  Patch skips occupied stable versions. Prerelease numbers begin at zero and advance
+  past existing versions for the selected channel and core.
+- `exact` requires `target_version`. Enter a stable core (`X.Y.Z`) or the full
+  matching prerelease (`X.Y.Z-alpha.N` or `X.Y.Z-beta.N`). Leave this input blank
+  for other version actions. After a dry run, choose the full version to keep the number.
+
+For example, the legacy CLI beta occupied `4.6.5`. With `develop` at `4.6.4`, the next
+available patch beta is `4.6.6-beta.0`, which can later become stable `4.6.6`.
+
+To preview a beta from the command line, run
+
+```sh
+gh workflow run publish-package-npm.yml --ref develop -f channel=beta -f version=auto -f dry_run=true
+```
+
+## Branch builds
+
+Run **Development - Build Branch** on the branch under test. Download the
+`branch-<commit>` artifact, extract the archive and install the included tarball
+with `npm install --global ./homey-X.Y.Z-branch.RUN.ATTEMPT.tgz` using its actual filename.
+This workflow uses a runner-only version. It creates no Git refs or public npm versions.
+
+## Alpha releases
+
+A live alpha run publishes the checked tarball from `develop` and pushes an annotated
+tag on a version commit whose parent is the chosen source commit. The version commit
+updates both manifests without disturbing a beta already on `develop`.
+No promotion PR, GitHub Release or Slack notification is created.
+
+## Beta releases
+
+After version creation on `develop`, review and promote the tagged contents to `testing`.
+Check that the resulting tree exactly matches the release tag. The first promotion from
+the legacy `4.6.5` testing branch may require resolving manifest conflicts in favor of the
+new tagged contents. Avoid pushing workflow-only changes to the old testing branch.
+
+The updated publisher skips any push without a matching `vX.Y.Z-beta.N` tag and tree.
+A merge commit with identical contents is fine. If more code is needed, create a new beta.
+When ready for stable, select `stable` and `auto` on `develop`.
 
 ## Stable releases
 
-1. Run **Update Package Version** on `develop`.
+1. Run **Release - Create Version** on `develop` with channel `stable`.
 2. Review the generated draft GitHub Release and the `develop` to `master` pull request.
 3. Merge the pull request into `master`. Merge commits, squash merges, and rebase merges are all
    supported, provided the resulting repository contents match the tagged release.
@@ -20,11 +71,10 @@ branches are rejected.
    successful stable publish, it posts the GitHub Release changelog to the development notifications
    Slack channel.
 
-Only one stable draft may exist. Publish it and complete both promotion pull requests before
-starting another stable version. The workflow verifies that the current version on `develop` has a
-published stable GitHub Release, matches the contents and version on `production`, and is the npm
-`latest` version. This prevents a later release from entering an older, still-open production pull
-request or bypassing a deleted draft.
+Finish each stable promotion before creating another beta or stable version. The
+workflow checks pending stable tags merged into `develop`, draft GitHub Releases and
+open promotion PRs. The production baseline must match a published stable GitHub
+Release, its tagged contents and npm `latest`. This lets `develop` carry a newer beta.
 
 ## Preview Slack notifications locally
 
@@ -47,29 +97,21 @@ to configure the bot token outside the repository. Run `gh athom slack preview -
 edit `.github/slack/release.mjs`. Saving changes updates one labeled message in
 `#development-slack-test`. Stop with Ctrl+C.
 
-## Testing releases
-
-Run **Update Package Version** on the branch that contains the testing changes, then merge or push
-that version to `testing`. A non-`develop` bump creates only the version commit and tag: it does not
-inspect drafts, create a GitHub Release, or open a promotion pull request.
-
-Pushing `testing` publishes the package with the npm `beta` dist-tag. Testing releases currently use
-ordinary semantic versions rather than prerelease versions. npm versions are immutable, so a version
-published as beta cannot later be published again as a stable artifact; use a new version for the
-subsequent stable release.
-
-## Naming
-
-- Version commit: `chore(release): vX.Y.Z`
-- Git tag and GitHub Release: `vX.Y.Z`
-- Stable pull requests: `Release vX.Y.Z` and `Release vX.Y.Z to production`
-
 ## Recovering from failures
 
-All validation runs before the version commit is created, and the commit and tag are pushed
-atomically. If GitHub Release creation fails after that push, create the missing draft manually from
-the existing tag; do not run another bump. If pull-request creation fails, keep the draft and create
-the corresponding promotion pull request manually.
+All public channels compare the packed tarball's SHA-512 integrity with npm. Rerunning
+a publish skips an identical package and leaves the npm tags untouched. Conflicting
+contents and registry errors stop the workflow. Allow time for npm to process an upload.
+
+For alpha, **Re-run all jobs** on the original run to reuse the version and source commit.
+If publication succeeded and tagging failed, this can repair the tag. A missing selection
+cache stops retries. If necessary, inspect npm and Git before recovering a missing tag
+manually. A fresh alpha run never claims a previously published version.
+
+For beta and stable, the workflow pushes `chore(release): vVERSION` and its annotated
+`vVERSION` tag together. If draft creation fails after this push, create the missing draft
+from the existing stable tag. If PR creation fails, use the existing draft to open
+`Release vVERSION` from `develop` to `master`. Avoid running another bump.
 
 The promotion workflow is safe to rerun manually. It opens a pull request only after both the
 published GitHub Release and matching tagged contents on `master` exist, and it does nothing if a

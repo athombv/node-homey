@@ -68,7 +68,7 @@ image with `HOMEY_TEST_DOCKER_IMAGE` or the socket with `HOMEY_TEST_DOCKER_SOCKE
 
 ## Releasing
 
-Maintainers can find the stable and testing release procedures in [RELEASING.md](RELEASING.md).
+Maintainers can find the release and branch build procedures in [RELEASING.md](RELEASING.md).
 
 ## Shell completion
 
