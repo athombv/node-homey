@@ -22,7 +22,7 @@ function toHomeyOutput(homey) {
     softwareVersion: homey.softwareVersion ?? null,
     apiVersion: homey.apiVersion ?? null,
     language: homey.language ?? null,
-    usersCount: Array.isArray(homey.users) ? homey.users.length : 0,
+    usersCount: homey.usersCount ?? homey.users?.length ?? 0,
     role: homey.role ?? null,
     region: homey.region ?? null,
     usbAddress: homey.usb ?? null,
@@ -70,6 +70,10 @@ function printHomeysTable(homeys) {
 
 export const builder = (yargs) => {
   return applyJqOutputOption(applyJsonOutputOption(yargs))
+    .option('refresh', {
+      type: 'boolean',
+      description: 'Refresh the Cloud profile unless rate limited',
+    })
     .example('$0 list --json', 'Output Homeys as JSON')
     .example("$0 list --jq '.[].name'", 'Print all Homey names using jq')
     .help();
@@ -77,7 +81,9 @@ export const builder = (yargs) => {
 
 export const handler = async (argv = {}) => {
   try {
-    const homeys = sortHomeys(await AthomApi.getHomeys()).map(toHomeyOutput);
+    const homeys = sortHomeys(await AthomApi.getHomeys({ cache: !argv.refresh })).map(
+      toHomeyOutput,
+    );
 
     printStructuredOutput({
       value: homeys,

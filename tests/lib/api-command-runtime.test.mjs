@@ -1,16 +1,34 @@
 import assert from 'node:assert';
 import { afterEach, describe, it, mock } from 'node:test';
 
-import { APIErrorHomeyOffline, HomeyAPI, HomeyAPIV3Local } from 'homey-api';
+import { APIErrorHomeyOffline, HomeyAPI, HomeyAPIV3Local, Util } from 'homey-api';
 
 import AthomApi from '../../services/AthomApi.js';
 import { createHomeyApiClient, diagnoseHomeyStrategies } from '../../lib/api/ApiCommandRuntime.mjs';
 
 afterEach(() => {
   mock.restoreAll();
+  AthomApi.discoveryStrategies = undefined;
 });
 
 describe('ApiCommandRuntime createHomeyApiClient', () => {
+  it('uses explicit discovery strategies without overriding the route with USB', async () => {
+    AthomApi.discoveryStrategies = ['cloud', 'local', 'mdns'];
+    const authenticate = mock.fn(async () => ({}));
+    mock.method(AthomApi, 'getHomey', async () => ({
+      id: 'target-homey',
+      usb: '10.0.0.1',
+      authenticate,
+    }));
+
+    const result = await createHomeyApiClient({ homeyId: 'target-homey' });
+
+    assert.deepStrictEqual(authenticate.mock.calls[0].arguments, [
+      { discovery: AthomApi.discovery, strategy: ['cloud', 'local', 'mdns'] },
+    ]);
+    assert.strictEqual(result.__baseUrlPromise, undefined);
+  });
+
   it('authenticates the requested Homey id instead of the selected Homey', async () => {
     const authenticatedApi = {};
     const authenticateCalls = [];
@@ -25,7 +43,6 @@ describe('ApiCommandRuntime createHomeyApiClient', () => {
         id: 'target-homey',
         name: 'Office Homey',
         model: 'Homey Pro',
-        usb: '10.0.0.1',
         authenticate: async (options) => {
           authenticateCalls.push(options);
           return authenticatedApi;
@@ -38,6 +55,7 @@ describe('ApiCommandRuntime createHomeyApiClient', () => {
     assert.strictEqual(result, authenticatedApi);
     assert.deepStrictEqual(authenticateCalls, [
       {
+        discovery: AthomApi.discovery,
         strategy: [
           HomeyAPI.DISCOVERY_STRATEGIES.LOCAL_SECURE,
           HomeyAPI.DISCOVERY_STRATEGIES.LOCAL,
@@ -46,7 +64,6 @@ describe('ApiCommandRuntime createHomeyApiClient', () => {
         ],
       },
     ]);
-    assert.strictEqual(await result.__baseUrlPromise, 'http://10.0.0.1:80');
     assert.strictEqual(result.model, 'Homey Pro');
   });
 
@@ -89,22 +106,39 @@ describe('ApiCommandRuntime createHomeyApiClient', () => {
     assert.strictEqual(result.model, 'Homey Pro');
   });
 
-  it('uses the secure local url for token mode when usb is unavailable', async () => {
-    mock.method(AthomApi, 'getHomey', async () => ({
-      id: 'target-homey',
-      name: 'Office Homey',
-      localUrlSecure: 'https://192.168.1.20',
-      localUrl: 'http://192.168.1.20',
-    }));
-
-    const result = await createHomeyApiClient({
-      token: 'abc',
-      homeyId: 'target-homey',
+  for (const address of ['http://old.invalid', 'https://secure.invalid']) {
+    it(`verifies ${address} before sending a token resolved by Homey ID`, async () => {
+      mock.method(AthomApi, 'getHomey', async () => {
+        return {
+          id: 'target-homey',
+          localUrl: 'http://old.invalid',
+          localUrlSecure: address.startsWith('https:') ? address : null,
+        };
+      });
+      const options = { token: 'secret', homeyId: 'target-homey' };
+      const ping = mock.method(Util, 'fetch', async () => {
+        return Response.json(true, { headers: { 'X-Homey-ID': 'other-homey' } });
+      });
+      await assert.rejects(createHomeyApiClient(options), /verify/);
+      ping.mock.mockImplementationOnce(async () => {
+        return Response.json(true);
+      });
+      await assert.rejects(createHomeyApiClient(options), /verify/);
+      ping.mock.mockImplementationOnce(async () => {
+        return Response.json(true, { headers: { 'X-Homey-ID': 'target-homey' } });
+      });
+      const client = await createHomeyApiClient(options);
+      assert.equal(await client.baseUrl, address);
+      await createHomeyApiClient({ token: 'secret', address: 'http://explicit.invalid' });
+      assert.equal(ping.mock.callCount(), 3);
+      for (const call of ping.mock.calls) {
+        const [url, init] = call.arguments;
+        assert.equal(url, address + '/api/manager/system/ping?id=target-homey');
+        assert.equal(new Headers(init.headers).has('authorization'), false);
+        assert.equal(init.redirect, 'error');
+      }
     });
-
-    assert.ok(result instanceof HomeyAPIV3Local);
-    assert.strictEqual(await result.baseUrl, 'https://192.168.1.20');
-  });
+  }
 
   it('rejects token mode when neither address nor homey id is provided', async () => {
     await assert.rejects(
@@ -143,6 +177,27 @@ describe('ApiCommandRuntime createHomeyApiClient', () => {
 });
 
 describe('ApiCommandRuntime diagnoseHomeyStrategies', () => {
+  it('diagnoses only the explicitly requested strategies', async () => {
+    AthomApi.discoveryStrategies = ['cloud', 'local'];
+    const authenticate = mock.fn(async () => ({}));
+    mock.method(AthomApi, 'getHomey', async () => ({
+      id: 'target-homey',
+      platform: HomeyAPI.PLATFORMS.LOCAL,
+      authenticate,
+    }));
+
+    const report = await diagnoseHomeyStrategies({ homeyId: 'target-homey' });
+
+    assert.deepStrictEqual(report.preferredStrategyIds, ['cloud', 'local']);
+    assert.deepStrictEqual(report.attemptedStrategyIds, ['cloud', 'local']);
+    assert.deepStrictEqual(
+      authenticate.mock.calls.map((call) => {
+        return call.arguments[0];
+      }),
+      [{ strategy: ['cloud'] }, { strategy: ['local'] }],
+    );
+  });
+
   it('tests each local strategy and reports successful routes', async () => {
     const authenticateCalls = [];
     const cleanupCalls = [];

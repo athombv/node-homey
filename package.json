@@ -1,6 +1,6 @@
 {
   "name": "homey",
-  "version": "4.0.10",
+  "version": "4.6.5",
   "description": "Command-line interface and type declarations for Homey Apps",
   "main": "bin/homey.js",
   "files": [
@@ -17,13 +17,15 @@
     "prettier": "prettier --write .",
     "prettier:check": "prettier --check .",
     "test": "node --test",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include='bin/**/*.js' --test-coverage-include='bin/**/*.mjs' --test-coverage-include='lib/**/*.js' --test-coverage-include='lib/**/*.mjs' --test-coverage-include='services/**/*.js' --test-coverage-lines=48 --test-coverage-branches=70 --test-coverage-functions=64",
+    "test:docker": "node --test tests/smoke/docker.mjs",
     "prepare": "husky"
   },
   "bin": {
     "homey": "bin/homey.mjs"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "repository": {
     "url": "https://github.com/athombv/node-homey"
@@ -32,6 +34,7 @@
   "license": "ISC",
   "readme": "README.md",
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.91.0",
     "cli-table": "^0.3.11",
     "colors": "^1.1.2 <=1.4.0",
     "deepmerge": "^4.3.1",
@@ -40,15 +43,16 @@
     "figures": "^3.2.0",
     "filesize": "^6.4.0",
     "fs-extra": "^10.1.0",
-    "get-port": "^5.1.1",
-    "homey-api": "^3.17.2",
-    "homey-lib": "^2.46.1",
+    "get-port": "^7.2.0",
+    "homey-api": "4.0.0-beta.17",
+    "homey-lib": "^2.54.0",
     "ignore-walk": "^3.0.3",
     "inquirer": "8.1.2",
     "object-path": "^0.11.4",
     "open": "^8.4.2",
     "openai": "^4.52.7",
     "p-queue": "^6.6.2",
+    "proper-lockfile": "^4.1.2",
     "semver": "^7.6.0",
     "sharp": "^0.33.4",
     "smol-toml": "^1.6.0",
@@ -70,7 +74,7 @@
   },
   "lint-staged": {
     "**/*.{js,mjs}": [
-      "eslint --max-warnings=0 --fix"
+      "eslint --max-warnings=0 --no-warn-ignored --fix"
     ],
     "**/*.{js,mjs,json,md,yml,yaml,html}": [
       "prettier --write"

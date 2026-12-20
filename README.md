@@ -18,6 +18,58 @@ $ homey --help
 
 Or read the [getting started](https://apps.developer.homey.app/the-basics/getting-started) documentation.
 
+## Connecting to Homey
+
+The CLI caches your profile and Homey list for five minutes. Run `homey list --refresh`
+or `homey whoami --refresh` to update both. If you hit a rate limit, wait a minute before retrying.
+
+USB discovery is off by default. Use `--usb` for one command, such as `homey app run --usb`,
+or set `HOMEY_USB=1` for your shell session. Use `--no-usb` to override it.
+
+## Publishing from CI
+
+Save your personal access token from [Homey Developer Tools](https://tools.developer.homey.app/me)
+as a CI secret named `HOMEY_DEVELOPER_TOKEN`. Pass it to `homey app publish` as an environment
+variable with the same name. This token lets you publish apps through your developer account.
+A Homey API key grants access to a specific Homey.
+
+The CLI and newly generated GitHub Actions workflows use `HOMEY_PAT` when `HOMEY_DEVELOPER_TOKEN`
+is unset or empty. Both names accept the same token. Existing workflows can keep using
+`HOMEY_PAT` until you update their secret references.
+
+## Testing
+
+Run the hermetic test suite without a Homey, account credentials, network access, or Docker:
+
+```bash
+npm test
+```
+
+Run the same suite with production coverage and the repository coverage thresholds:
+
+```bash
+npm run test:coverage
+```
+
+The app lifecycle tests copy the example apps in `tests/fixtures/apps` to temporary directories
+before building or modifying them.
+
+### Optional Docker smoke test
+
+With a local Docker daemon running, verify the real Docker connection and container lifecycle:
+
+```bash
+npm run test:docker
+```
+
+The smoke test pulls `alpine:3.20` when it is not available locally, runs a one-shot labeled
+container, and removes the container afterward. It is not part of normal tests or CI. Override the
+image with `HOMEY_TEST_DOCKER_IMAGE` or the socket with `HOMEY_TEST_DOCKER_SOCKET` when needed.
+
+## Releasing
+
+Maintainers can find the stable and testing release procedures in [RELEASING.md](RELEASING.md).
+
 ## Shell completion
 
 ### Bash
