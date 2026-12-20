@@ -76,7 +76,31 @@ workflow checks pending stable tags merged into `develop`, draft GitHub Releases
 open promotion PRs. The production baseline must match a published stable GitHub
 Release, its tagged contents and npm `latest`. This lets `develop` carry a newer beta.
 
-## Preview Slack notifications locally
+## Slack notifications
+
+Only a new stable publication sends an automatic announcement. Alpha and beta
+publishing, branch builds, dry runs and retries of an already published package
+are silent.
+
+To send a message manually, open **Actions → Release - Slack Notifications** on
+`develop`. Leave `release_tag` blank for the current production release. Enter
+`vX.Y.Z-alpha.N` or `vX.Y.Z-beta.N` to select a prerelease. This workflow never
+publishes a package or changes Git.
+
+| Operation                 | Destination and checks                                                                                                                                                                        |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `slack-preview` (default) | Posts a labeled preview to `#development-slack-test`. Stable previews use the GitHub Release. Prerelease previews need a matching Git tag and can precede npm publication.                    |
+| `slack-resend`            | Posts to `#development-notifications`. The version must match its Git tag and the current npm channel. Stable resends also require the production tree and a published stable GitHub Release. |
+
+Use `slack-resend` to recover a missing stable notification or deliberately
+announce a published prerelease. Check for an existing message first because
+each dispatch sends a new one. The legacy `4.6.5` beta lacks a `-beta.N` suffix
+and cannot be announced as a prerelease.
+
+The workflow uses the `SLACK_HOMEY_GITHUB_APP` secret and the channel IDs in
+`SLACK_DEVELOPMENT_SLACK_TEST_CHANNEL_ID` and `SLACK_DEVELOPMENT_NOTIFICATIONS_CHANNEL_ID`.
+
+### Preview locally without posting
 
 The publish workflow and local previews use the same [message layout](.github/slack/release.mjs).
 With Node.js 24 and GitHub CLI signed in to an account with access to
@@ -86,11 +110,14 @@ bundled example from this checkout.
 ```sh
 gh extension install athombv/gh-athom
 gh athom slack preview --fixture standard --json
+gh athom slack preview --fixture beta --json
 ```
 
-Use `--fixture long` or `--fixture empty` to try different release notes. Omit the fixture to
+Use `--fixture alpha`, `--fixture long` or `--fixture empty` for other examples. Omit the fixture to
 use the latest GitHub Release, or select a tag with `--release v4.6.4`. Both `--json` and
 `--builder` work without a Slack token and skip sending a message.
+
+### Post a live preview
 
 For live previews, follow the [extension setup](https://github.com/athombv/gh-athom#setup)
 to configure the bot token outside the repository. Run `gh athom slack preview --watch` and
