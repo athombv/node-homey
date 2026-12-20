@@ -77,11 +77,11 @@ jobs:
       id-token: write
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: ${{ !inputs.dry_run }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: '.nvmrc'
           registry-url: 'https://registry.npmjs.org'
@@ -144,22 +144,11 @@ jobs:
 
       - name: Summarize alpha release
         env:
-          VERSION: ${{ steps.release.outputs.version }}
+          DIST_TAG: alpha
           DRY_RUN: ${{ inputs.dry_run }}
           PUBLISH_NEEDED: ${{ steps.package_status.outputs.publish }}
-          TAG_PUSHED: ${{ steps.git_release.outputs.push }}
-        run: |
-          {
-            echo "## homey@$VERSION"
-            echo "Source commit: $GITHUB_SHA"
-            echo "Dry run: $DRY_RUN"
-            if [ "$DRY_RUN" = true ]; then
-              echo "No Git or npm changes. Publishing authentication was not tested."
-            else
-              echo "Published to npm alpha: $PUBLISH_NEEDED"
-              echo "Pushed v$VERSION: ${TAG_PUSHED:-false}"
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
+          GIT_RELEASE: ${{ steps.git_release.outcome == 'success' }}
+        run: node scripts/release-summary.mjs
 
   eligibility:
     name: Verify promoted contents
@@ -169,11 +158,11 @@ jobs:
       dist_tag: ${{ steps.package.outputs.dist_tag }}
       version: ${{ steps.package.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: '.nvmrc'
       - name: Require a matching tag and version
@@ -219,10 +208,10 @@ jobs:
       DIST_TAG: ${{ needs.eligibility.outputs.dist_tag }}
       VERSION: ${{ needs.eligibility.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: '.nvmrc'
           cache: npm
@@ -275,6 +264,11 @@ jobs:
           PACKAGE_TARBALL: ${{ steps.tarball.outputs.path }}
         run: npm publish "$PACKAGE_TARBALL" --tag "$DIST_TAG" --registry https://registry.npmjs.org
 
+      - name: Summarize publication
+        env:
+          PUBLISH_NEEDED: ${{ steps.package_status.outputs.publish }}
+        run: node scripts/release-summary.mjs
+
       - name: Notify Slack of stable release
         if: env.DIST_TAG == 'latest' && steps.package_status.outputs.publish == 'true'
         uses: slackapi/slack-github-action@v4.0.0
@@ -283,14 +277,3 @@ jobs:
           method: chat.postMessage
           token: ${{ secrets.SLACK_HOMEY_GITHUB_APP }}
           payload-file-path: ${{ steps.slack_release.outputs.payload_path }}
-
-      - name: Summarize publication
-        env:
-          PUBLISH_NEEDED: ${{ steps.package_status.outputs.publish }}
-        run: |
-          {
-            echo "## homey@$VERSION"
-            echo "Source commit: $GITHUB_SHA"
-            echo "Git tag: v$VERSION"
-            echo "Published to npm $DIST_TAG: $PUBLISH_NEEDED"
-          } >> "$GITHUB_STEP_SUMMARY"

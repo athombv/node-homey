@@ -12,10 +12,10 @@ jobs:
     steps:
       - name: Require a branch
         run: test "$GITHUB_REF_TYPE" = branch
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: '.nvmrc'
           cache: npm
@@ -27,7 +27,7 @@ jobs:
       - name: Validate branch build
         id: package
         uses: ./.github/actions/validate-release
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: branch-${{ github.sha }}
           path: ${{ steps.package.outputs.path }}

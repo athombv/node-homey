@@ -29,12 +29,12 @@ jobs:
       - name: Require develop
         run: test "$GITHUB_REF" = refs/heads/develop
       - name: Checkout selected branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           token: ${{ secrets.HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN }}
           persist-credentials: ${{ !inputs.dry_run }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: '.nvmrc'
           cache: npm
@@ -80,10 +80,12 @@ jobs:
             exit 1
           fi
 
-          OPEN_PROMOTION_PRS="$(gh pr list --state open --base master --head develop --json number --jq 'length')"
+          OPEN_PROMOTION_PRS="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=master&per_page=100" \
+            --jq '.[] | select(.head.ref == "develop" or (.head.ref | startswith("release/v"))) | .html_url')"
 
-          if [ "$OPEN_PROMOTION_PRS" -ne 0 ]; then
-            echo "::error::Merge or close the existing develop to master pull request before creating another stable version."
+          if [ -n "$OPEN_PROMOTION_PRS" ]; then
+            echo "::error::Finish the existing promotion to master before creating another stable version."
+            echo "$OPEN_PROMOTION_PRS"
             exit 1
           fi
 
@@ -126,15 +128,24 @@ jobs:
       - name: Create and push version
         if: ${{ !inputs.dry_run }}
         env:
+          CHANNEL: ${{ inputs.channel }}
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
 
           git config --local user.email "sysadmin+githubactions@athom.com"
           git config --local user.name "Homey Github Actions Bot"
+
           git commit --only --allow-empty -m "chore(release): $RELEASE_TAG" -- package.json package-lock.json
           git tag --annotate "$RELEASE_TAG" --message "chore(release): $RELEASE_TAG"
-          git push --atomic origin HEAD:refs/heads/develop "refs/tags/$RELEASE_TAG"
+
+          if [ "$CHANNEL" = stable ]; then
+            # The empty lease requires a new promotion branch, even for a fast-forward.
+            git push --atomic --force-with-lease="refs/heads/release/$RELEASE_TAG:" origin \
+              HEAD:refs/heads/develop "refs/tags/$RELEASE_TAG" "HEAD:refs/heads/release/$RELEASE_TAG"
+          else
+            git push --atomic origin HEAD:refs/heads/develop "refs/tags/$RELEASE_TAG"
+          fi
 
       - name: Create stable draft release
         if: ${{ !inputs.dry_run && inputs.channel == 'stable' }}
@@ -147,34 +158,26 @@ jobs:
           echo "url=$RELEASE_URL" >> "$GITHUB_OUTPUT"
 
       - name: Open master promotion pull request
+        id: promotion
         if: ${{ !inputs.dry_run && inputs.channel == 'stable' }}
         env:
           GH_TOKEN: ${{ secrets.HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN }}
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
           RELEASE_URL: ${{ steps.release.outputs.url }}
         run: |
-          gh pr create \
+          set -euo pipefail
+
+          PR_URL="$(gh pr create \
             --base master \
-            --head develop \
+            --head "release/$RELEASE_TAG" \
             --title "Release $RELEASE_TAG" \
-            --body "Promotes $RELEASE_TAG from develop to master. Review and publish the draft GitHub Release before promoting master to production: $RELEASE_URL"
+            --body "Promotes the exact contents of $RELEASE_TAG to master. Review and publish the draft GitHub Release before promoting master to production: $RELEASE_URL")"
+          echo "url=$PR_URL" >> "$GITHUB_OUTPUT"
 
       - name: Summarize version
         env:
-          VERSION: ${{ steps.version.outputs.next }}
           DIST_TAG: ${{ steps.version.outputs.dist_tag }}
           DRY_RUN: ${{ inputs.dry_run }}
-        run: |
-          {
-            echo "## homey@$VERSION"
-            echo "Source commit: $GITHUB_SHA"
-            echo "Dry run: $DRY_RUN"
-            echo "Target npm tag: $DIST_TAG"
-            if [ "$DRY_RUN" = true ]; then
-              echo "No Git or npm changes. Publishing authentication was not tested."
-            elif [ "$DIST_TAG" = beta ]; then
-              echo "Pushed v$VERSION to Git. Promote these exact contents to testing to publish."
-            else
-              echo "Pushed v$VERSION to Git. Review the draft GitHub Release and promotion PR."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
+          RELEASE_URL: ${{ steps.release.outputs.url }}
+          PROMOTION_URL: ${{ steps.promotion.outputs.url }}
+        run: node scripts/release-summary.mjs

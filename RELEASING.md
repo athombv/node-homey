@@ -5,11 +5,11 @@ Leave **Validate and pack without publishing or changing Git** enabled for a dry
 Review the selected version and source commit before disabling it. Normal development
 merges never publish. A dry run does not reserve a version or test publishing authentication.
 
-| Channel  | Result when dry run is off                                                                                        |
-| -------- | ----------------------------------------------------------------------------------------------------------------- |
-| `alpha`  | Publish `X.Y.Z-alpha.N` to npm `alpha` and tag an isolated version commit. Leave `develop` unchanged.             |
-| `beta`   | Commit `X.Y.Z-beta.N` on `develop` and tag it. Promote the tagged contents to `testing` to publish to npm `beta`. |
-| `stable` | Commit and tag `X.Y.Z` on `develop`. Start the existing approvals for npm `latest`.                               |
+| Channel  | Result when dry run is off                                                                                          |
+| -------- | ------------------------------------------------------------------------------------------------------------------- |
+| `alpha`  | Publish `X.Y.Z-alpha.N` to npm `alpha` and tag an isolated version commit. Leave `develop` unchanged.               |
+| `beta`   | Commit `X.Y.Z-beta.N` on `develop` and tag it. Promote the tagged contents to `testing` to publish to npm `beta`.   |
+| `stable` | Tag `X.Y.Z` on `develop` and open a PR from `release/vX.Y.Z` to `master`. Promote to `production` for npm `latest`. |
 
 ## Choosing a version
 
@@ -59,7 +59,9 @@ When ready for stable, select `stable` and `auto` on `develop`.
 ## Stable releases
 
 1. Run **Release - Create Version** on `develop` with channel `stable`.
-2. Review the generated draft GitHub Release and the `develop` to `master` pull request.
+2. Review the draft GitHub Release and the pull request from `release/vX.Y.Z` to `master`.
+   The workflow pushes the version commit to `develop`, the annotated tag and the release
+   branch atomically. Later changes on `develop` stay out of the pull request.
 3. Merge the pull request into `master`. Merge commits, squash merges, and rebase merges are all
    supported, provided the resulting repository contents match the tagged release.
 4. Edit the release notes as needed and publish the GitHub Release. The notes may be empty, but the
@@ -71,10 +73,27 @@ When ready for stable, select `stable` and `auto` on `develop`.
    successful stable publish, it posts the GitHub Release changelog to the development notifications
    Slack channel.
 
+CI checks the release branch still points to the tagged commit. For both promotion PRs,
+the source and the resulting merge must match the tagged contents. Avoid using **Update
+branch** on the release PR because it would move the branch off the tagged commit.
+
 Finish each stable promotion before creating another beta or stable version. The
 workflow checks pending stable tags merged into `develop`, draft GitHub Releases and
-open promotion PRs. The production baseline must match a published stable GitHub
-Release, its tagged contents and npm `latest`. This lets `develop` carry a newer beta.
+open promotion PRs, including older PRs from `develop` to `master`. The production
+baseline must match a published stable GitHub Release, its tagged contents and npm
+`latest`. This lets `develop` carry a newer beta.
+
+## Release summaries
+
+Check the Actions run summary for the selected version, source commit, Git tag,
+npm channel and exact install or launch command. A dry run shows the proposed
+tag and links to the package page. After publication the link opens the exact
+version. Beta preparation identifies the next promotion step. Stable
+preparation links directly to the draft GitHub Release and promotion PR.
+
+The same release checks run in all three Homey repositories. When changing
+shared behavior, update the matching `release-contract.test.mjs` tests in
+Homey CLI, Homey API and Homey MCP together.
 
 ## Slack notifications
 
@@ -136,9 +155,11 @@ cache stops retries. If necessary, inspect npm and Git before recovering a missi
 manually. A fresh alpha run never claims a previously published version.
 
 For beta and stable, the workflow pushes `chore(release): vVERSION` and its annotated
-`vVERSION` tag together. If draft creation fails after this push, create the missing draft
-from the existing stable tag. If PR creation fails, use the existing draft to open
-`Release vVERSION` from `develop` to `master`. Avoid running another bump.
+`vVERSION` tag together. Stable also creates `release/vVERSION` in the same push. If
+draft creation fails after this push, create the missing draft from the existing tag.
+If PR creation fails, open `Release vVERSION` from `release/vVERSION` to `master`
+and link the draft. If the branch was deleted, recreate it from the tagged commit.
+Keep the tag unchanged and avoid running another bump.
 
 The promotion workflow is safe to rerun manually. It opens a pull request only after both the
 published GitHub Release and matching tagged contents on `master` exist, and it does nothing if a
