@@ -4,6 +4,12 @@ const { name: packageName } = JSON.parse(
   readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
 );
 
+const sender = {
+  username: 'Homey Developer Platform',
+  icon_url:
+    'https://raw.githubusercontent.com/athombv/node-homey/38c39cefe7d0a162fa82a1ee1b16e64ad6715adc/assets/templates/app/widgets/public/homey-logo.png',
+};
+
 export function render(release, { isPreview = false, actor = 'homey-bot' } = {}) {
   const packageVersion = release.tagName.replace(/^v/, '');
   const isPrerelease = /-(alpha|beta)\.\d+$/.test(packageVersion);
@@ -12,6 +18,7 @@ export function render(release, { isPreview = false, actor = 'homey-bot' } = {})
     const prefix = isPreview ? '[TEST] Preview' : '🧪 Alpha available';
     const text = `${prefix} · <${npmUrl}|Homey CLI v${packageVersion}>`;
     return {
+      ...sender,
       text,
       blocks: [{ type: 'section', text: { type: 'mrkdwn', verbatim: true, text } }],
       unfurl_links: false,
@@ -34,6 +41,7 @@ export function render(release, { isPreview = false, actor = 'homey-bot' } = {})
   const heading = isPreview ? `🧪 Preview: ${title}` : `🚀 ${title} ${outcome}`;
 
   return {
+    ...sender,
     text: isPreview
       ? `[TEST] ${repository}: preview of the ${packageName}@${packageVersion} npm release notification. ${release.url}`
       : `${repository}: ${packageName}@${packageVersion} was published to npm. ${release.url}`,

@@ -309,3 +309,14 @@ jobs:
           method: chat.postMessage
           token: ${{ secrets.SLACK_HOMEY_GITHUB_APP }}
           payload-file-path: ${{ runner.temp }}/slack-release-notification.json
+
+  dashboard:
+    name: Refresh Developer Platform dashboard
+    needs: [alpha, publish]
+    if: ${{ !cancelled() && (needs.alpha.outputs.published_version != '' || needs.publish.outputs.published_version != '') }}
+    permissions: {}
+    uses: ./.github/workflows/platform-refresh.yml
+    with:
+      version: ${{ needs.alpha.outputs.published_version || needs.publish.outputs.published_version }}
+    secrets:
+      HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN: ${{ secrets.HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN }}

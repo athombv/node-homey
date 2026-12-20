@@ -94,6 +94,19 @@ The same release checks run in all three Homey repositories. When changing
 shared behavior, update the matching `release-contract.test.mjs` tests in
 Homey CLI, Homey API and Homey MCP together.
 
+## Developer Platform dashboard
+
+Each successful npm upload requests an update in the Homey Developer Platform
+repository. It reads current registry tags and maintains the Slack topic and
+one pinned message. A skipped upload or dry run sends no request. Dashboard
+delivery runs independently of the release announcement.
+
+To refresh without publishing or posting a release, run **Slack - Refresh
+Developer Platform dashboard** on `develop`. This dispatches the central
+workflow on `master`. The dispatch job uses the existing organization bot
+credential and does not check out code. If dispatch succeeds but the dashboard
+is stale, check the central workflow run.
+
 ## Slack notifications
 
 Each successful new npm upload sends a one-line deployment notice to
