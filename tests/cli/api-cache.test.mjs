@@ -99,12 +99,12 @@ test('Portal and Schedules require object bodies before looking up the Homey', (
   assert.equal(requests().length, 2);
 });
 
-test('Matter rejects legacy version pins and sends the current node-only install request', (t) => {
+test('Matter firmware installation accepts only the options in the current schema', (t) => {
   const { execute, requests, run } = createFixture(t);
   const command = ['api', 'matter', 'install-node-available-firmware-update', '--id', '1'];
   const result = execute(...command, '--software-version', '42');
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /Matter no longer supports --software-version/);
+  assert.match(result.stderr, /Unknown arguments?: .*software-version/);
   const target = ['--token', 'fixture', '--address', 'http://office.invalid'];
   assert.deepEqual(run(...command, ...target), {});
   assert.deepEqual(requests(), ['/api/manager/matter/node/1/firmware-update']);
