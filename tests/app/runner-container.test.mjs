@@ -85,7 +85,9 @@ describe('runner container characterization', () => {
       '5683/udp': {},
       '9229/tcp': {},
     });
-    assert.deepStrictEqual(run.options.HostConfig.PortBindings['9229/tcp'], [{ HostPort: '9229' }]);
+    assert.deepStrictEqual(run.options.HostConfig.PortBindings['9229/tcp'], [
+      { HostIp: '127.0.0.1', HostPort: '9229' },
+    ]);
     assert.deepStrictEqual(run.options.HostConfig.PortBindings['6113/tcp'], [{ HostPort: '6113' }]);
     assert.deepStrictEqual(run.options.HostConfig.PortBindings['5683/udp'], [{ HostPort: '5683' }]);
     assert.ok(run.options.HostConfig.Binds.includes(`${app._homeyBuildPath}:/app:ro,z`));
