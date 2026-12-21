@@ -252,7 +252,7 @@ test('only successful npm uploads expose a version for the Slack jobs', () => {
   if (!alphaOnly) {
     assert.match(
       announcement.if,
-      /github.ref == 'refs\/heads\/production' && needs.publish.outputs/,
+      /needs.publish.outputs.announce == 'true' && needs.publish.outputs/,
     );
     assert.doesNotMatch(deployment.if, /github.ref/);
   }
@@ -315,4 +315,38 @@ test('the dashboard follows npm deployments, including betas, independently of S
   );
   assert.ok(send.run.includes(`published="${name}@$VERSION"`));
   assert.ok(send.run.includes('-f ref=master'));
+});
+
+test('changelog generation and beta announcements are opt-in and skipped on dry runs', () => {
+  const { inputs } = release.on.workflow_dispatch;
+  assert.equal(inputs.generate_changelog.default, false);
+  assert.equal(inputs.announce_beta.default, false);
+  assert.equal(release.jobs.version.with.announce_beta, '${{ inputs.announce_beta }}');
+  const { changelog, publish } = release.jobs;
+  assert.equal(changelog.needs, 'version');
+  assert.equal(changelog.if, 'inputs.generate_changelog && !inputs.dry_run');
+  assert.deepEqual(Object.keys(changelog.secrets), ['COPILOT_GITHUB_TOKEN']);
+  assert.equal(changelog.with['body-hash'], '${{ needs.version.outputs.body_hash }}');
+  assert.equal(changelog.with['draft-id'], '${{ needs.version.outputs.draft_id }}');
+  assert.equal(
+    workflow('generate-changelog.lock').on.workflow_dispatch.inputs['dry-run'].default,
+    true,
+  );
+  const draft = step(
+    workflow('npm-version').jobs.version.steps,
+    'node scripts/changelog.mjs create',
+  );
+  assert.equal(draft.if, '${{ !inputs.dry_run }}');
+  const notes = step(publish.steps, 'node .github/slack/announcement.mjs promotion');
+  assert.equal(publish.outputs.announce, '${{ steps.notes.outputs.announce }}');
+  assert.ok(
+    publish.steps.indexOf(notes) <
+      publish.steps.findIndex(({ run }) => {
+        return run?.startsWith('npm publish ');
+      }),
+  );
+  assert.equal(
+    workflow('promote-release').jobs.promote.if,
+    "github.event_name != 'release' || !github.event.release.prerelease",
+  );
 });

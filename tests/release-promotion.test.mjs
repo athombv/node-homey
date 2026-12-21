@@ -59,6 +59,8 @@ function fixture(t, channel = 'stable') {
       env: {
         PATH: `${cwd}:${process.env.PATH}`,
         CHANNEL: channel,
+        STABLE_BASE: 'v1.0.0',
+        ANNOUNCE_BETA: 'true',
         RELEASE_TAG: tag,
         RELEASE_URL: 'https://example.com/draft',
         GITHUB_OUTPUT: join(cwd, 'outputs'),
@@ -103,6 +105,8 @@ test('beta pushes the version and tag without creating a promotion branch', (t) 
   const { git, run, tag } = fixture(t, 'beta');
   const push = run('Create and push version');
   assert.equal(push.status, 0, push.stderr);
+  const message = git('--git-dir=remote.git', 'tag', '--list', tag, '--format=%(contents)');
+  assert.match(message, /Stable-Base: v1\.0\.0\nAnnounce-Beta: true/);
   assert.equal(
     git('--git-dir=remote.git', 'rev-parse', `${tag}^{commit}`),
     git('rev-parse', 'origin/develop'),

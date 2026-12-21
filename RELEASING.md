@@ -8,7 +8,7 @@ merges never publish. A dry run does not reserve a version or test publishing au
 | Channel  | Result when dry run is off                                                                                          |
 | -------- | ------------------------------------------------------------------------------------------------------------------- |
 | `alpha`  | Publish `X.Y.Z-alpha.N` to npm `alpha` and tag an isolated version commit. Leave `develop` unchanged.               |
-| `beta`   | Commit `X.Y.Z-beta.N` on `develop` and tag it. Promote the tagged contents to `testing` to publish to npm `beta`.   |
+| `beta`   | Commit and tag `X.Y.Z-beta.N` on `develop` and create an editable prerelease draft. Promote the tagged contents to `testing` to publish to npm `beta`.   |
 | `stable` | Tag `X.Y.Z` on `develop` and open a PR from `release/vX.Y.Z` to `master`. Promote to `production` for npm `latest`. |
 
 ## Choosing a version
@@ -45,6 +45,33 @@ tag on a version commit whose parent is the chosen source commit. The version co
 updates both manifests without disturbing a beta already on `develop`.
 No promotion PR or GitHub Release is created. Slack reports alpha availability.
 
+## Edit release notes
+
+**Release - Create Version** creates a GitHub draft with generated notes for
+beta and stable versions. Edit the Markdown directly. Both options default to off.
+
+- **Generate a developer changelog with AI** asks Copilot to replace the initial
+  notes with a short changelog. Wait for the proposal before editing. If it fails,
+  the GitHub draft remains available for manual review.
+- **Announce this beta in Slack** records the selection on the annotated tag.
+  Publish the reviewed draft as a prerelease with nonempty notes before promoting
+  to `testing`. Otherwise publication stops. Unselected betas can keep their
+  drafts private and do not block stable releases.
+
+New tags record the production baseline. A subsequent beta compares with the
+previous beta of the same version. A first beta and a stable release compare
+with production. Historical tags without a recorded baseline use Git history.
+
+Version dry runs skip drafts, Copilot, promotions and notifications. To preview
+AI notes for an existing tag, run **Release - Generate Changelog** on `develop`
+with **dry-run** enabled. This writes the proposal to the Actions summary only.
+Disable dry-run only to replace the notes on an existing draft. The workflow
+checks the draft and tag again before saving and refuses published releases.
+
+The generator uses `COPILOT_GITHUB_TOKEN`. After editing the instructions in
+`.github/workflows/generate-changelog.md`, run `gh aw compile generate-changelog`
+and commit the generated lock file alongside them.
+
 ## Beta releases
 
 After version creation on `develop`, review and promote the tagged contents to `testing`.
@@ -64,8 +91,7 @@ When ready for stable, select `stable` and `auto` on `develop`.
    branch atomically. Later changes on `develop` stay out of the pull request.
 3. Merge the pull request into `master`. Merge commits, squash merges, and rebase merges are all
    supported, provided the resulting repository contents match the tagged release.
-4. Edit the release notes as needed and publish the GitHub Release. The notes may be empty, but the
-   release must be published.
+4. Edit the release notes as needed and publish the GitHub Release. The published notes must contain text.
 5. Publishing the release and merging into `master` jointly cause a `master` to `production` pull
    request to be opened. Either action may happen first.
 6. Review and merge the production pull request. The production workflow verifies the published
@@ -77,7 +103,7 @@ the source and the resulting merge must match the tagged contents. Avoid using *
 branch** on the release PR because it would move the branch off the tagged commit.
 
 Finish each stable promotion before creating another beta or stable version. The
-workflow checks pending stable tags merged into `develop`, draft GitHub Releases and
+workflow checks pending stable tags merged into `develop`, stable draft GitHub Releases and
 open promotion PRs, including older PRs from `develop` to `master`. The production
 baseline must match a published stable GitHub Release, its tagged contents and npm
 `latest`. This lets `develop` carry a newer beta.
@@ -116,8 +142,10 @@ run independently. Retry only the failed notification job after checking
 the destination for a previous delivery.
 
 In `#testing-homey-developer-platform`, stable uploads get the GitHub Release
-notes and alphas get a short npm link. For a beta, select the published tag
-manually and fill in `beta_notes` with changes and a specific test request.
+notes and alphas get a short npm link. Selected betas use the published GitHub
+prerelease text. The message includes install instructions and links.
+A beta preview needs the tag and a GitHub draft or published prerelease.
+A resend needs published notes and the current npm version.
 
 To send a message manually, open **Actions → Release - Slack Notifications** on
 `develop`. Leave `release_tag` blank for the current production release. Enter
@@ -126,7 +154,7 @@ publishes a package or changes Git.
 
 | Operation                 | Destination and checks                                                                                                                                                                        |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `slack-preview` (default) | Posts a labeled preview to `#development-slack-test`. Stable previews use the GitHub Release. Prerelease previews need a matching Git tag and can precede npm publication.                    |
+| `slack-preview` (default) | Posts a labeled preview to `#development-slack-test`. Stable and beta previews can use a draft. Alpha previews need a matching Git tag.                    |
 | `slack-resend`            | Posts to `#testing-homey-developer-platform`. The version must match its Git tag and the current npm channel. Stable resends also require the production tree and a published stable GitHub Release. |
 
 Use `slack-resend` to recover a missing stable notification or deliberately
