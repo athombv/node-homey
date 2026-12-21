@@ -30,4 +30,5 @@ jobs:
       # Lint
       - run: |
           npm ci --ignore-scripts --audit=false
+          npm run prettier:check
           npm run lint
