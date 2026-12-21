@@ -11,20 +11,35 @@ on:
         required: true
       target_version:
         type: string
+      announce_beta:
+        type: boolean
+        default: false
       dry_run:
         type: boolean
         default: true
+    outputs:
+      tag:
+        value: ${{ jobs.version.outputs.tag }}
+      draft_id:
+        value: ${{ jobs.version.outputs.draft_id }}
+      body_hash:
+        value: ${{ jobs.version.outputs.body_hash }}
     secrets:
       HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN:
         required: true
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   version:
     name: Prepare ${{ inputs.channel }} on develop
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      draft_id: ${{ steps.release.outputs.draft_id }}
+      body_hash: ${{ steps.release.outputs.body_hash }}
     steps:
       - name: Require develop
         run: test "$GITHUB_REF" = refs/heads/develop
@@ -32,7 +47,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          token: ${{ secrets.HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN }}
+          token: ${{ inputs.dry_run && github.token || secrets.HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN }}
           persist-credentials: ${{ !inputs.dry_run }}
       - uses: actions/setup-node@v7
         with:
@@ -50,7 +65,7 @@ jobs:
       - name: Validate stable release state
         if: inputs.channel == 'stable'
         env:
-          GH_TOKEN: ${{ secrets.HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN }}
+          GH_TOKEN: ${{ inputs.dry_run && github.token || secrets.HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN }}
           CURRENT_VERSION: ${{ steps.version.outputs.baseline }}
           CURRENT_TAG: v${{ steps.version.outputs.baseline }}
         run: |
@@ -72,7 +87,11 @@ jobs:
             exit 1
           fi
 
-          DRAFT_TAGS="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft) | .tag_name')"
+          # Unannounced betas can retain a private draft indefinitely.
+          DRAFT_TAGS="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '
+            .[] | select(.draft)
+            | select((.prerelease and (.tag_name | test("^v[0-9]+[.][0-9]+[.][0-9]+-beta[.][0-9]+$"))) | not)
+            | .tag_name')"
 
           if [ -n "$DRAFT_TAGS" ]; then
             echo "::error::Publish the existing draft release before creating another stable version."
@@ -129,6 +148,8 @@ jobs:
         if: ${{ !inputs.dry_run }}
         env:
           CHANNEL: ${{ inputs.channel }}
+          ANNOUNCE_BETA: ${{ inputs.announce_beta }}
+          STABLE_BASE: v${{ steps.version.outputs.baseline }}
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
@@ -137,7 +158,11 @@ jobs:
           git config --local user.name "Homey Github Actions Bot"
 
           git commit --only --allow-empty -m "chore(release): $RELEASE_TAG" -- package.json package-lock.json
-          git tag --annotate "$RELEASE_TAG" --message "chore(release): $RELEASE_TAG"
+          trailers="Stable-Base: $STABLE_BASE"
+          if [[ "$CHANNEL" == beta && "$ANNOUNCE_BETA" == true ]]; then
+            trailers+=$'\nAnnounce-Beta: true'
+          fi
+          git tag --annotate "$RELEASE_TAG" --message "chore(release): $RELEASE_TAG" --message "$trailers"
 
           if [ "$CHANNEL" = stable ]; then
             # The empty lease requires a new promotion branch, even for a fast-forward.
@@ -147,15 +172,14 @@ jobs:
             git push --atomic origin HEAD:refs/heads/develop "refs/tags/$RELEASE_TAG"
           fi
 
-      - name: Create stable draft release
-        if: ${{ !inputs.dry_run && inputs.channel == 'stable' }}
+      - name: Create editable GitHub release draft
+        if: ${{ !inputs.dry_run }}
         id: release
         env:
           GH_TOKEN: ${{ secrets.HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN }}
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          RELEASE_URL="$(gh release create "$RELEASE_TAG" --draft --generate-notes --title "$RELEASE_TAG" --verify-tag)"
-          echo "url=$RELEASE_URL" >> "$GITHUB_OUTPUT"
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: node scripts/changelog.mjs create
 
       - name: Open master promotion pull request
         id: promotion
@@ -179,5 +203,6 @@ jobs:
           DIST_TAG: ${{ steps.version.outputs.dist_tag }}
           DRY_RUN: ${{ inputs.dry_run }}
           RELEASE_URL: ${{ steps.release.outputs.url }}
+          ANNOUNCE_BETA: ${{ inputs.announce_beta }}
           PROMOTION_URL: ${{ steps.promotion.outputs.url }}
         run: node scripts/release-summary.mjs
