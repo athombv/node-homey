@@ -5,11 +5,11 @@ Leave **Validate and pack without publishing or changing Git** enabled for a dry
 Review the selected version and source commit before disabling it. Normal development
 merges never publish. A dry run does not reserve a version or test publishing authentication.
 
-| Channel  | Result when dry run is off                                                                                          |
-| -------- | ------------------------------------------------------------------------------------------------------------------- |
-| `alpha`  | Publish `X.Y.Z-alpha.N` to npm `alpha` and tag an isolated version commit. Leave `develop` unchanged.               |
-| `beta`   | Commit and tag `X.Y.Z-beta.N` on `develop` and create an editable prerelease draft. Promote the tagged contents to `testing` to publish to npm `beta`.   |
-| `stable` | Tag `X.Y.Z` on `develop` and open a PR from `release/vX.Y.Z` to `master`. Promote to `production` for npm `latest`. |
+| Channel  | Result when dry run is off                                                                                                                             |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `alpha`  | Publish `X.Y.Z-alpha.N` to npm `alpha` and tag an isolated version commit. Leave `develop` unchanged.                                                  |
+| `beta`   | Commit and tag `X.Y.Z-beta.N` on `develop` and create an editable prerelease draft. Promote the tagged contents to `testing` to publish to npm `beta`. |
+| `stable` | Tag `X.Y.Z` on `develop` and open a PR from `release/vX.Y.Z` to `master`. Promote to `production` for npm `latest`.                                    |
 
 ## Choosing a version
 
@@ -152,9 +152,9 @@ To send a message manually, open **Actions → Release - Slack Notifications** o
 `vX.Y.Z-alpha.N` or `vX.Y.Z-beta.N` to select a prerelease. This workflow never
 publishes a package or changes Git.
 
-| Operation                 | Destination and checks                                                                                                                                                                        |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `slack-preview` (default) | Posts a labeled preview to `#development-slack-test`. Stable and beta previews can use a draft. Alpha previews need a matching Git tag.                    |
+| Operation                 | Destination and checks                                                                                                                                                                               |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `slack-preview` (default) | Posts a labeled preview to `#development-slack-test`. Stable and beta previews can use a draft. Alpha previews need a matching Git tag.                                                              |
 | `slack-resend`            | Posts to `#testing-homey-developer-platform`. The version must match its Git tag and the current npm channel. Stable resends also require the production tree and a published stable GitHub Release. |
 
 Use `slack-resend` to recover a missing stable notification or deliberately
