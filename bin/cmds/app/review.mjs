@@ -7,6 +7,7 @@ import Log from '../../../lib/Log.js';
 import AppFactory from '../../../lib/AppFactory.js';
 import AppPython from '../../../lib/AppPython.js';
 import { CodexReviewClient } from '../../../lib/app/CodexReviewClient.mjs';
+import { ReviewProgress } from '../../../lib/app/ReviewProgress.mjs';
 
 const DEFAULT_MODEL = 'openai/gpt-5.4';
 const SUBMISSION_TYPES = ['new', 'update'];
@@ -83,6 +84,21 @@ export const builder = (yargs) => {
 };
 
 export const handler = async (yargs) => {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const showProgress = !yargs.json && !process.env.HOMEY_AI_REVIEW_DRY_RUN;
+  const progress = showProgress ? new ReviewProgress() : undefined;
+
+  function cancelReview() {
+    progress?.stop();
+    console.error('Review cancelled.');
+    controller.abort();
+
+    // The built-in API clients don't accept an AbortSignal. Exit to close
+    // their HTTP connection. Codex needs to finish its asynchronous cleanup.
+    if (yargs.auth === 'api-key') process.exit(130);
+  }
+
   try {
     const appPath = path.resolve(yargs.path);
     if (!fs.existsSync(path.join(appPath, 'app.json'))) {
@@ -93,28 +109,34 @@ export const handler = async (yargs) => {
 
     const { auth } = yargs;
     const model = auth === 'codex' ? yargs.model : (yargs.model ?? DEFAULT_MODEL);
-    const modelLabel = model ?? 'the configured Codex model';
-    const { reviewer, destination } = createReviewer({ auth, model });
+    const { reviewer, destination } = createReviewer({
+      auth,
+      model,
+      signal,
+      onReviewStarted: (selectedModel) => {
+        if (!progress) return;
+
+        progress.stop();
+        Log.success('Connected to Codex');
+        const resolvedModel = `openai/${selectedModel}`;
+        warnIfUnofficialModel(resolvedModel);
+        progress.start(`Reviewing app with ${resolvedModel}`);
+      },
+    });
 
     // Structural rules are the validator's job: an app that fails publish
     // validation can never reach the store review, so don't spend tokens on it.
     await validateForPublish(appPath, { quiet: yargs.json });
     const manifest = JSON.parse(fs.readFileSync(path.join(appPath, 'app.json'), 'utf-8'));
 
-    if (model !== DEFAULT_MODEL && !yargs.json) {
-      Log(
-        colors.yellow(
-          `⚠  Using ${modelLabel}. Athom's official review uses "${DEFAULT_MODEL}". Results may differ.`,
-        ),
-      );
-    }
-
     if (!yargs.json) {
-      Log.info(`→ Reviewing ${manifest.id}@${manifest.version} (${yargs.type}) with ${modelLabel}`);
+      Log.info(`→ Reviewing ${manifest.id}@${manifest.version} (${yargs.type})`);
       Log.info('→ Overlap with existing App Store apps is only checked in the official review');
+      if (auth === 'api-key') warnIfUnofficialModel(model);
     }
 
-    const t0 = Date.now();
+    process.once('SIGINT', cancelReview);
+    progress?.start('Preparing review');
     const result = await reviewer.review({
       appPath,
       manifest,
@@ -124,26 +146,57 @@ export const handler = async (yargs) => {
       useLocalReviewImages: true,
       useLocalReviewInstructions: true,
       onExtracted: (extraction) => {
+        signal.throwIfAborted();
+        progress?.stop();
         reportExtraction(extraction, { destination, quiet: yargs.json, verbose: yargs.verbose });
+        progress?.start(auth === 'codex' ? 'Connecting to Codex' : `Reviewing app with ${model}`);
       },
     });
-    const duration = ((Date.now() - t0) / 1000).toFixed(1);
+
+    signal.throwIfAborted();
+    progress?.stop();
 
     if (yargs.json) {
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-    } else {
-      renderResult(result, { duration, verbose: yargs.verbose });
+    } else if (progress) {
+      Log.success(`Review completed in ${progress.elapsed} with ${result.model}`);
+      renderResult(result, {
+        duration: progress.elapsedSeconds.toFixed(1),
+        verbose: yargs.verbose,
+      });
     }
 
     // Let Node drain large reviews when stdout is piped.
     process.exitCode = result.verdict === 'reject' ? 1 : 0;
   } catch (err) {
-    Log.error(err);
+    progress?.stop();
+    if (signal.aborted) {
+      process.exitCode = 130;
+      return;
+    }
+
+    if (yargs.json) {
+      console.error(err.message);
+    } else {
+      Log.error(err);
+    }
     process.exitCode = 1;
+  } finally {
+    process.off('SIGINT', cancelReview);
   }
 };
 
-function createReviewer({ auth, model }) {
+function warnIfUnofficialModel(model) {
+  if (model === DEFAULT_MODEL) return;
+
+  Log(
+    colors.yellow(
+      `⚠  Using ${model}. Athom's official review uses "${DEFAULT_MODEL}". Results may differ.`,
+    ),
+  );
+}
+
+function createReviewer({ auth, model, signal, onReviewStarted }) {
   if (Array.isArray(auth)) {
     throw new Error('Specify --auth only once.');
   }
@@ -168,7 +221,7 @@ function createReviewer({ auth, model }) {
       );
     }
 
-    const client = new CodexReviewClient({ model: modelName });
+    const client = new CodexReviewClient({ model: modelName, signal, onReviewStarted });
 
     return { reviewer: new AIReviewer({ client }), destination: 'OpenAI via Codex' };
   }

@@ -21,6 +21,7 @@ record({
   args: process.argv.slice(2),
   apiKeys,
   cwd: process.cwd(),
+  pid: process.pid,
   environmentMatches,
   providerOverrides,
 });
@@ -58,6 +59,7 @@ for await (const line of input) {
     }
 
     send({ id, result: { turn: { id: turnId } } });
+    if (config.holdTurn) continue;
 
     const text = config.text ?? JSON.stringify({ findings: [], verdict: 'approve' });
     const item = { type: 'agentMessage', id: 'item-1', phase: 'final_answer', text };
