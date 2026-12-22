@@ -52,6 +52,8 @@ async function setupLocalReview(t, cli, config = {}) {
       env: {
         HOME: homeyHome,
         CODEX_HOME: homeyHome,
+        CLAUDE_CONFIG_DIR: homeyHome,
+        CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK: undefined,
         PATH: homeyHome,
         HOMEY_AI_REVIEW_DRY_RUN: undefined,
         OPENAI_API_KEY: undefined,
@@ -656,6 +658,8 @@ describe('homey app review --auth claude', { skip: process.platform === 'win32' 
       ANTHROPIC_AUTH_TOKEN: 'test',
       CLAUDE_CODE_USE_BEDROCK: '1',
       CLAUDE_CODE_OAUTH_TOKEN: 'test',
+      CLAUDE_CONFIG_DIR: './profiles/work',
+      CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK: '1',
       OPENAI_API_KEY: 'test',
     });
     assert.equal(result.status, 0, result.stderr);
@@ -681,10 +685,13 @@ describe('homey app review --auth claude', { skip: process.platform === 'win32' 
     const flags = ['--safe-mode', '--restricted', '--strict-mcp-config'];
     assert.deepEqual(auth.args, [...flags, 'auth', 'status', '--json']);
     assert.deepEqual(auth.files, []);
-    assert.deepEqual(auth.overrides, []);
+    for (const child of [auth, review]) {
+      assert.deepEqual(child.overrides, ['CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK']);
+      assert.equal(child.disableFallback, '1');
+      assert.equal(child.configDir, path.resolve(import.meta.dirname, '../../profiles/work'));
+    }
     assert.equal(review.cwd, auth.cwd);
     assert.equal(existsSync(review.cwd), false);
-    assert.deepEqual(review.overrides, []);
     assert.deepEqual(review.files, ['instructions.txt']);
     assert.match(review.prompt, /Homey App Store/i);
     assert.match(review.prompt, /StructuredOutput/);
@@ -781,6 +788,42 @@ describe('homey app review --auth claude', { skip: process.platform === 'win32' 
       const capture = await readFile(transcript, 'utf8');
       assert.equal(capture.trim().split('\n').length, 1);
       assert.ok(!existsSync(JSON.parse(capture).cwd));
+    }
+  });
+
+  it('withholds the app until the review process confirms plan access and restrictions', async (t) => {
+    for (const [preflight, expected] of [
+      [{ account: { apiKeySource: 'apiKeyHelper' } }, /claude auth login/],
+      [{ account: { apiProvider: 'bedrock' } }, /claude auth login/],
+      [{ account: { subscriptionType: null } }, /claude auth login/],
+      [{ mode: 'default' }, /Unexpected Claude Code tools/],
+      [{ enabledTool: 'Read' }, /Unexpected Claude Code tools/],
+      [{ allowMcp: true }, /Unexpected Claude Code tools/],
+      [{ servers: [{}] }, /Unexpected Claude Code tools/],
+      [{ unsupported: true }, /managed policies/],
+    ]) {
+      const { run, homeyHome, transcript } = await setupLocalReview(t, 'claude', { preflight });
+      const result = run(['--auth', 'claude', '--json']);
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, '');
+      assert.match(result.stderr, expected);
+      assert.doesNotMatch(result.stderr, /private-output/);
+
+      // Only the auth command ran to completion. The second process received
+      // control frames, with no user input, source files, instructions or images.
+      const capture = await readFile(transcript, 'utf8');
+      assert.equal(capture.trim().split('\n').length, 1);
+      const controls = await readFile(path.join(homeyHome, 'claude-preflight.jsonl'), 'utf8');
+      const expectedRequests = ['initialize', 'list_permission_rules', 'mcp_status'];
+      const frames = controls.trim().split('\n');
+      for (const [index, frame] of frames.entries()) {
+        const subtype = expectedRequests[index];
+        assert.deepEqual(JSON.parse(frame), {
+          type: 'control_request',
+          request_id: subtype,
+          request: { subtype },
+        });
+      }
     }
   });
 

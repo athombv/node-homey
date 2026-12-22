@@ -46,8 +46,9 @@ Reviews count toward Codex usage limits. Codex uses your configured model by def
 Use `--model openai/<model>` to select another model available to your account.
 
 To use your Claude plan, install the unmodified [Claude Code CLI](https://code.claude.com/docs/en/cli-reference)
-on your PATH and sign in directly with Anthropic. A synthetic image review worked
-with Claude Code 2.1.355.
+on your PATH and sign in directly with Anthropic. This integration was tested
+with Claude Code 2.1.355. On Windows, Homey can launch either the native installation
+or the executable installed by npm.
 
 ```bash
 claude auth login
@@ -56,7 +57,9 @@ homey app review --auth claude
 
 Homey checks for a first-party Claude plan login and runs the local `claude -p` command.
 Use `--model anthropic/sonnet` to select a model or omit `--model` for Claude Code’s
-default in restricted mode. Homey leaves [authentication](https://code.claude.com/docs/en/legal-and-compliance)
+default in restricted mode. Homey resolves a relative `CLAUDE_CONFIG_DIR` from your
+current directory and honors `CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK=1`.
+Homey leaves [authentication](https://code.claude.com/docs/en/legal-and-compliance)
 to Claude Code. It does not read login credentials, forward provider keys or fall back
 to API authentication. Signed-in reviews
 [count toward your plan limits](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan).
@@ -65,8 +68,13 @@ reviews can incur charges after your included usage runs out.
 
 Claude Code sends the review prompt, filtered source, app-specific instructions and
 images to Anthropic. Homey runs it in a temporary directory with safe and restricted
-modes, built-in and MCP tools disabled, and session persistence off. Only the structured
-output tool is expected. Admin policies and managed hooks can still apply. An exclusive
+modes, built-in and MCP tools disabled, and session persistence off. Before sending app
+content, Homey checks the active process’s plan, permission mode, tool restrictions and
+MCP server list. If Claude Code cannot confirm these settings, the review stops.
+Claude Code reports the exact tool list only after receiving input. At that point,
+Homey stops the review if any tool other than structured output is available.
+
+Admin policies and managed hooks can still apply. An exclusive
 [managed MCP configuration](https://code.claude.com/docs/en/managed-mcp) prevents startup.
 Check your organization’s policies before submitting code.
 
