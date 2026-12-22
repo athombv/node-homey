@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import colors from 'colors';
-import { AIReviewer } from 'homey-lib';
+import { AIReviewer } from '@homey/app-reviewer';
 
 import Log from '../../../lib/Log.js';
 import AppFactory from '../../../lib/AppFactory.js';
