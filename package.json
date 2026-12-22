@@ -34,7 +34,7 @@
   "license": "ISC",
   "readme": "README.md",
   "dependencies": {
-    "@homey/app-reviewer": "0.1.0-alpha.5",
+    "@homey/app-reviewer": "0.1.0-beta.0",
     "cli-table": "^0.3.11",
     "colors": "^1.1.2 <=1.4.0",
     "deepmerge": "^4.3.1",
