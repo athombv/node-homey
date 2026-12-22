@@ -6,6 +6,7 @@ import { AIReviewer } from '@homey/app-reviewer';
 import Log from '../../../lib/Log.js';
 import AppFactory from '../../../lib/AppFactory.js';
 import AppPython from '../../../lib/AppPython.js';
+import { ClaudeReviewClient } from '../../../lib/app/ClaudeReviewClient.mjs';
 import { CodexReviewClient } from '../../../lib/app/CodexReviewClient.mjs';
 import { ReviewProgress } from '../../../lib/app/ReviewProgress.mjs';
 
@@ -40,17 +41,17 @@ export const builder = (yargs) => {
         'Submission type — "new" for first submission, "update" if the app is already live.',
     })
     .option('auth', {
-      choices: ['api-key', 'codex'],
+      choices: ['api-key', 'codex', 'claude'],
       default: 'api-key',
       type: 'string',
       requiresArg: true,
       description:
-        'Use a provider API key or the Codex CLI signed in with ChatGPT (OpenAI models only).',
+        'Use a provider API key, Codex signed in with ChatGPT, or Claude Code signed in with a Claude plan.',
     })
     .option('model', {
       type: 'string',
       requiresArg: true,
-      description: `Model in "<provider>/<model>" form. Defaults to ${DEFAULT_MODEL} with API keys or your configured Codex model with --auth codex.`,
+      description: `Model in "<provider>/<model>" form. Defaults to ${DEFAULT_MODEL} with API keys or the selected CLI’s default model.`,
     })
     .option('json', {
       type: 'boolean',
@@ -69,9 +70,12 @@ export const builder = (yargs) => {
         'Data handling:',
         "  With --auth api-key, the app's source files and images go to OpenAI or",
         '  Anthropic using your API key. With --auth codex, the Codex CLI sends them',
-        '  to OpenAI using your ChatGPT account. Run "codex login" first. Files that may',
-        '  contain credentials (.env, env.json, .npmrc, private keys) are never sent,',
-        '  files ignored by .homeyignore/.gitignore are skipped, and secret-shaped',
+        '  to OpenAI using your ChatGPT account. Run "codex login" first.',
+        '  With --auth claude, Claude Code sends them to Anthropic using your Claude',
+        '  plan. Run "claude auth login" first. Plan limits, any enabled usage credits',
+        '  and managed policies apply. Use --model anthropic/<model> or omit --model.',
+        '  The reviewer skips credential files (.env, env.json, .npmrc, private keys)',
+        '  and files ignored by .homeyignore/.gitignore. Secret-shaped',
         '  values found in the remaining source are replaced with [REDACTED:…] markers.',
         '  A summary of what will be sent is printed before the request; use --verbose',
         '  for the full file list.',
@@ -95,7 +99,7 @@ export const handler = async (yargs) => {
     controller.abort();
 
     // The built-in API clients don't accept an AbortSignal. Exit to close
-    // their HTTP connection. Codex needs to finish its asynchronous cleanup.
+    // their HTTP connection. Local CLIs need to finish their asynchronous cleanup.
     if (yargs.auth === 'api-key') process.exit(130);
   }
 
@@ -108,8 +112,8 @@ export const handler = async (yargs) => {
     }
 
     const { auth } = yargs;
-    const model = auth === 'codex' ? yargs.model : (yargs.model ?? DEFAULT_MODEL);
-    const { reviewer, destination } = createReviewer({
+    const model = auth === 'api-key' ? (yargs.model ?? DEFAULT_MODEL) : yargs.model;
+    const { reviewer, destination, cliName, provider } = createReviewer({
       auth,
       model,
       signal,
@@ -117,8 +121,8 @@ export const handler = async (yargs) => {
         if (!progress) return;
 
         progress.stop();
-        Log.success('Connected to Codex');
-        const resolvedModel = `openai/${selectedModel}`;
+        Log.success(`Connected to ${cliName}`);
+        const resolvedModel = `${provider}/${selectedModel}`;
         warnIfUnofficialModel(resolvedModel);
         progress.start(`Reviewing app with ${resolvedModel}`);
       },
@@ -149,7 +153,7 @@ export const handler = async (yargs) => {
         signal.throwIfAborted();
         progress?.stop();
         reportExtraction(extraction, { destination, quiet: yargs.json, verbose: yargs.verbose });
-        progress?.start(auth === 'codex' ? 'Connecting to Codex' : `Reviewing app with ${model}`);
+        progress?.start(cliName ? `Connecting to ${cliName}` : `Reviewing app with ${model}`);
       },
     });
 
@@ -212,18 +216,31 @@ function createReviewer({ auth, model, signal, onReviewStarted }) {
 
   const provider = model?.slice(0, slash);
 
-  if (auth === 'codex') {
+  if (auth === 'claude' || auth === 'codex') {
+    const isClaude = auth === 'claude';
+    const expectedProvider = isClaude ? 'anthropic' : 'openai';
+    const vendor = isClaude ? 'Anthropic' : 'OpenAI';
+    const cliName = isClaude ? 'Claude Code' : 'Codex';
     const modelName = model?.slice(slash + 1).trim();
 
-    if (model !== undefined && (provider !== 'openai' || !modelName)) {
+    if (
+      model !== undefined &&
+      (provider !== expectedProvider || !modelName || modelName.startsWith('-'))
+    ) {
       throw new Error(
-        '--auth codex requires an OpenAI model. Use --model "openai/<model>" or omit --model.',
+        `--auth ${auth} requires an ${vendor} model. Use --model "${expectedProvider}/<model>" or omit --model.`,
       );
     }
 
-    const client = new CodexReviewClient({ model: modelName, signal, onReviewStarted });
+    const Client = isClaude ? ClaudeReviewClient : CodexReviewClient;
+    const client = new Client({ model: modelName, signal, onReviewStarted });
 
-    return { reviewer: new AIReviewer({ client }), destination: 'OpenAI via Codex' };
+    return {
+      reviewer: new AIReviewer({ client }),
+      destination: `${vendor} via ${cliName}`,
+      cliName,
+      provider: expectedProvider,
+    };
   }
 
   if (!Object.hasOwn(PROVIDER_ENV, provider)) {

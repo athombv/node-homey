@@ -23,12 +23,16 @@ async function setupReview(t) {
   return { appPath, homeyHome };
 }
 
-async function setupCodexReview(t, config = {}) {
-  const { appPath, homeyHome } = await setupReview(t);
-  const fixture = new URL('../fixtures/codex.mjs', import.meta.url);
-  const transcript = path.join(homeyHome, 'codex.jsonl');
+function setupCodexReview(t, config) {
+  return setupLocalReview(t, 'codex', config);
+}
 
-  await writeFile(path.join(homeyHome, 'fake-codex.json'), JSON.stringify(config));
+async function setupLocalReview(t, cli, config = {}) {
+  const { appPath, homeyHome } = await setupReview(t);
+  const fixture = new URL(`../fixtures/${cli}.mjs`, import.meta.url);
+  const transcript = path.join(homeyHome, `${cli}.jsonl`);
+
+  await writeFile(path.join(homeyHome, `fake-${cli}.json`), JSON.stringify(config));
   if (process.platform === 'win32') {
     const packageDir = path.join(homeyHome, 'node_modules', '@openai', 'codex');
     await mkdir(path.join(packageDir, 'bin'), { recursive: true });
@@ -36,7 +40,7 @@ async function setupCodexReview(t, config = {}) {
     await writeFile(path.join(packageDir, 'package.json'), '{"type":"module"}');
     await copyFile(fixture, path.join(packageDir, 'bin', 'codex.js'));
   } else {
-    const executable = path.join(homeyHome, 'codex');
+    const executable = path.join(homeyHome, cli);
     await copyFile(fixture, executable);
     await chmod(executable, 0o755);
     await symlink(process.execPath, path.join(homeyHome, 'node'));
@@ -348,48 +352,58 @@ describe('homey app review', () => {
     assertPipedProgress(result, 'openai/codex-default');
   });
 
-  it(
-    'stops Codex and removes its temporary directory on SIGINT',
-    { skip: process.platform === 'win32' },
-    async (t) => {
-      const { transcript, appPath, homeyHome } = await setupCodexReview(t, { holdTurn: true });
-      const args = ['bin/homey.mjs', 'app', 'review', '--path', appPath, '--auth', 'codex'];
-      const cli = spawn(process.execPath, args, {
-        cwd: path.resolve(import.meta.dirname, '../..'),
-        env: {
-          PATH: homeyHome,
-          HOME: homeyHome,
-          HOMEY_HOME: homeyHome,
-          HOMEY_SKIP_STARTUP_NOTIFIERS: '1',
-          NO_UPDATE_NOTIFIER: '1',
-        },
-        timeout: 30000,
-      });
+  for (const [cliName, model, config] of [
+    ['codex', 'openai/codex-default', { holdTurn: true }],
+    ['claude', 'anthropic/claude-default', { hold: true }],
+  ]) {
+    it(
+      `stops ${cliName} and removes its temporary directory on SIGINT`,
+      { skip: process.platform === 'win32' },
+      async (t) => {
+        const { transcript, appPath, homeyHome } = await setupLocalReview(t, cliName, config);
+        const args = ['bin/homey.mjs', 'app', 'review', '--path', appPath, '--auth', cliName];
+        const cli = spawn(process.execPath, args, {
+          cwd: path.resolve(import.meta.dirname, '../..'),
+          env: {
+            PATH: homeyHome,
+            HOME: homeyHome,
+            HOMEY_HOME: homeyHome,
+            HOMEY_SKIP_STARTUP_NOTIFIERS: '1',
+            NO_UPDATE_NOTIFIER: '1',
+          },
+          timeout: 30000,
+        });
 
-      const exit = once(cli, 'close');
-      const stderr = text(cli.stderr);
-      const lines = createInterface({ input: cli.stdout });
-      for await (const line of lines) {
-        if (line.includes('Reviewing app with openai/codex-default')) cli.kill('SIGINT');
-        assert.doesNotMatch(line, /Review completed|Verdict/);
-      }
+        const exit = once(cli, 'close');
+        const stderr = text(cli.stderr);
+        const lines = createInterface({ input: cli.stdout });
+        for await (const line of lines) {
+          if (line.includes(`Reviewing app with ${model}`)) cli.kill('SIGINT');
+          assert.doesNotMatch(line, /Review completed|Verdict/);
+        }
 
-      const [status] = await exit;
-      const errorOutput = await stderr;
-      assert.equal(status, 130, errorOutput);
-      assert.match(errorOutput, /Review cancelled/);
+        const [status] = await exit;
+        const errorOutput = await stderr;
+        assert.equal(status, 130, errorOutput);
+        assert.match(errorOutput, /Review cancelled/);
 
-      const capture = await readFile(transcript, 'utf8');
-      const startup = JSON.parse(capture.split('\n', 1)[0]);
-      assert.equal(existsSync(startup.cwd), false);
-      assert.throws(
-        () => {
-          process.kill(startup.pid, 0);
-        },
-        { code: 'ESRCH' },
-      );
-    },
-  );
+        const capture = await readFile(transcript, 'utf8');
+        const startup = JSON.parse(
+          capture
+            .trim()
+            .split('\n')
+            .at(cliName === 'codex' ? 0 : 1),
+        );
+        assert.equal(existsSync(startup.cwd), false);
+        assert.throws(
+          () => {
+            process.kill(startup.pid, 0);
+          },
+          { code: 'ESRCH' },
+        );
+      },
+    );
+  }
 
   it('omits ignored images from the Codex request and previews only selected image paths', async (t) => {
     const { run, transcript, appPath } = await setupCodexReview(t);
@@ -602,10 +616,13 @@ describe('homey app review', () => {
     assert.deepEqual(startup.apiKeys, []);
   });
 
-  it('rejects invalid authentication and Codex models before starting a review', async (t) => {
+  it('rejects invalid authentication and local CLI models before starting a review', async (t) => {
     const { run, transcript } = await setupCodexReview(t);
     const invalidOptions = [
       [['--auth', 'unknown'], /Invalid values/],
+      [['--auth', 'claude', '--model', 'openai/gpt-5.4'], /--auth claude requires/],
+      [['--auth', 'claude', '--model', 'anthropic/  '], /--auth claude requires/],
+      [['--auth', 'claude', '--model', 'anthropic/--bare'], /--auth claude requires/],
       [['--auth', 'codex', '--auth', 'api-key'], /Specify --auth only once/],
       [['--auth', 'codex', '--model', 'anthropic/claude-sonnet-4-6'], /--auth codex requires/],
       [['--auth', 'codex', '--model', 'openai/   '], /--auth codex requires/],
@@ -621,5 +638,169 @@ describe('homey app review', () => {
     }
 
     assert.equal(existsSync(transcript), false);
+  });
+});
+
+// The fake Claude executable uses a POSIX shebang.
+describe('homey app review --auth claude', { skip: process.platform === 'win32' }, () => {
+  it('checks plan auth and submits only the filtered review as a single multimodal message', async (t) => {
+    const { run, transcript, appPath } = await setupLocalReview(t, 'claude', {
+      actualModel: 'claude-resolved',
+      result: { structured_output: { verdict: 'approve', findings: [warning] } },
+    });
+    const syntheticKey = 'sk-proj-AbCdEf0123456789AbCdEf0123456789';
+    await writeFile(path.join(appPath, '.homeyreview.md'), `Check the README. ${syntheticKey}`);
+    await appendFile(path.join(appPath, '.gitignore'), '\n/assets/images/large.png\n');
+
+    const result = run(['--auth', 'claude', '--json', '--type', 'update'], {
+      ANTHROPIC_AUTH_TOKEN: 'test',
+      CLAUDE_CODE_USE_BEDROCK: '1',
+      CLAUDE_CODE_OAUTH_TOKEN: 'test',
+      OPENAI_API_KEY: 'test',
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(
+      result.stdout + result.stderr,
+      /private-output|Connecting to|Reviewing app with/,
+    );
+    assert.deepEqual(JSON.parse(result.stdout), {
+      findings: [warning],
+      verdict: 'request_changes',
+      model: 'claude-resolved',
+      providerSessionId: 'test-session',
+      tokensUsed: { input: 11, output: 7, cacheRead: 3, cacheCreate: 2 },
+    });
+
+    const capture = await readFile(transcript, 'utf8');
+    const [auth, review] = capture
+      .trim()
+      .split('\n')
+      .map((line) => {
+        return JSON.parse(line);
+      });
+    const flags = ['--safe-mode', '--restricted', '--strict-mcp-config'];
+    assert.deepEqual(auth.args, [...flags, 'auth', 'status', '--json']);
+    assert.deepEqual(auth.files, []);
+    assert.deepEqual(auth.overrides, []);
+    assert.equal(review.cwd, auth.cwd);
+    assert.equal(existsSync(review.cwd), false);
+    assert.deepEqual(review.overrides, []);
+    assert.deepEqual(review.files, ['instructions.txt']);
+    assert.match(review.prompt, /Homey App Store/i);
+    assert.match(review.prompt, /StructuredOutput/);
+    assert.doesNotMatch(review.prompt + review.args.join(' '), /class TestApp|Check the README\./);
+
+    const { args, input } = review;
+    for (const flag of [
+      ...flags,
+      '-p',
+      '--disable-slash-commands',
+      '--no-session-persistence',
+      '--verbose',
+    ]) {
+      assert.ok(args.includes(flag), flag);
+    }
+    assert.ok(!args.includes('--model'));
+    assert.ok(!args.includes('--bare'));
+    for (const [flag, expected] of [
+      ['--tools', ''],
+      ['--disallowedTools', 'mcp__*'],
+      ['--permission-mode', 'dontAsk'],
+      ['--input-format', 'stream-json'],
+      ['--output-format', 'stream-json'],
+      ['--max-turns', '2'],
+    ]) {
+      assert.equal(args[args.indexOf(flag) + 1], expected, flag);
+    }
+    const schema = JSON.parse(args[args.indexOf('--json-schema') + 1]);
+    assert.deepEqual(schema.required.toSorted(), ['findings', 'verdict']);
+    assert.ok(schema.properties.findings.items.required.includes('severity'));
+    assert.equal(input.type, 'user');
+    assert.equal(input.message.role, 'user');
+    const content = JSON.stringify(input.message.content);
+    assert.match(content, /Submission type:\*\* update/);
+    assert.match(content, /class TestApp/);
+    assert.equal(content.match(/Check the README\./g)?.length, 1);
+    assert.match(content, /\[REDACTED:openai-key\]/);
+    assert.ok(!capture.includes(syntheticKey));
+    assert.doesNotMatch(
+      capture,
+      /FIXTURE_SECRET|not-a-real-secret|This file must not be included in a build/,
+    );
+    const images = input.message.content.filter((block) => {
+      return block.type === 'image';
+    });
+    assert.equal(images.length, 3);
+    const data = await readFile(path.join(appPath, 'assets/images/small.png'), 'base64');
+    assert.deepEqual(images.at(-1).source, { type: 'base64', media_type: 'image/png', data });
+    const ignored = await readFile(path.join(appPath, 'assets/images/large.png'), 'base64');
+    assert.ok(!capture.includes(ignored));
+  });
+
+  it('reports the selected model, progress, usage and a derived reject verdict', async (t) => {
+    const blocker = { ...warning, severity: 'blocker' };
+    const { run } = await setupLocalReview(t, 'claude', {
+      result: { structured_output: { verdict: 'approve', findings: [blocker] } },
+    });
+    const result = run(['--auth', 'claude', '--model', 'anthropic/sonnet', '--verbose']);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stdout, /Connecting to Claude Code.*Connected to Claude Code/s);
+    assertPipedProgress(result, 'anthropic/sonnet');
+    assert.match(result.stdout, /Verdict: .*REJECT/);
+    assert.match(result.stdout, /Tokens: in=11 out=7 cacheRead=3 cacheCreate=2/);
+  });
+
+  it('does not require or run Claude Code for a dry run', async (t) => {
+    const { run, transcript } = await setupLocalReview(t, 'claude');
+    const result = run(['--auth', 'claude'], { HOMEY_AI_REVIEW_DRY_RUN: '1' });
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /selected for Anthropic via Claude Code/);
+    assert.match(result.stdout, /HOMEY_AI_REVIEW_DRY_RUN is set/);
+    assert.equal(existsSync(transcript), false);
+
+    const missing = run(['--auth', 'claude', '--json'], { PATH: '' });
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /Install Claude Code/);
+  });
+
+  it('stops before print mode unless Claude Code confirms first-party plan sign-in', async (t) => {
+    for (const config of [
+      { authExit: 1 },
+      { auth: { loggedIn: false } },
+      { auth: { authMethod: 'api_key' } },
+      { auth: { apiProvider: 'bedrock' } },
+      { auth: { apiKeySource: 'apiKeyHelper' } },
+      { auth: { subscriptionType: null } },
+    ]) {
+      const { run, transcript } = await setupLocalReview(t, 'claude', config);
+      const result = run(['--auth', 'claude', '--json']);
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, '');
+      assert.match(result.stderr, /claude auth login/);
+      assert.doesNotMatch(result.stderr, /private-output/);
+      const capture = await readFile(transcript, 'utf8');
+      assert.equal(capture.trim().split('\n').length, 1);
+      assert.ok(!existsSync(JSON.parse(capture).cwd));
+    }
+  });
+
+  it('rejects unexpected sessions, incomplete reviews and CLI failures without leaking output', async (t) => {
+    for (const [config, expected] of [
+      [{ session: { subtype: 'unknown' } }, /managed policies/],
+      [{ session: { tools: ['Bash'] } }, /Unexpected Claude Code tools/],
+      [{ session: { mcp_servers: [{}] } }, /Unexpected Claude Code tools/],
+      [{ session: { apiKeySource: 'apiKeyHelper' } }, /claude auth login/],
+      [{ result: { structured_output: null } }, /incomplete review/],
+      [{ result: { is_error: true } }, /could not complete/],
+      [{ malformed: true }, /Invalid response/],
+      [{ exit: 1 }, /could not complete/],
+    ]) {
+      const { run } = await setupLocalReview(t, 'claude', config);
+      const result = run(['--auth', 'claude', '--json']);
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, '');
+      assert.match(result.stderr, expected);
+      assert.doesNotMatch(result.stderr, /private-output/);
+    }
   });
 });
