@@ -31,7 +31,7 @@ const alpha = alphaOnly ? release.jobs.publish : release.jobs.alpha;
 
 test('manual release defaults to an automatic alpha dry run', () => {
   const { inputs } = release.on.workflow_dispatch;
-  assert.equal(release.name, 'Release - Create Version');
+  assert.equal(release.name, '📦 Release - Create Version');
   assert.equal(inputs.channel.default, 'alpha');
   assert.deepEqual(inputs.channel.options, alphaOnly ? ['alpha'] : ['alpha', 'beta', 'stable']);
   assert.equal(inputs.dry_run.type, 'boolean');
