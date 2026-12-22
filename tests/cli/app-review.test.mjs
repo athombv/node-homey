@@ -158,7 +158,7 @@ describe('homey app review', () => {
     assert.doesNotMatch(result.stderr, /Reviewing app with|Review completed/);
     const { url, body } = result.request;
     assert.equal(url, '/v1/responses');
-    assert.equal(body.model, 'gpt-5.4');
+    assert.equal(body.model, 'gpt-6-luna');
     const { content } = body.input[0];
     assert.match(content[0].text, /Submission type:\*\* new app/);
     assert.equal(content[0].text.match(/Check the fixture README\./g)?.length, 1);
@@ -172,7 +172,7 @@ describe('homey app review', () => {
     assert.deepEqual(JSON.parse(result.stdout), {
       findings: [warning],
       verdict: 'request_changes',
-      model: 'gpt-5.4',
+      model: 'gpt-6-luna',
       providerSessionId: 'resp_test',
       tokensUsed: { input: 25, output: 8, cacheRead: 0, cacheCreate: 0 },
     });
@@ -344,6 +344,7 @@ describe('homey app review', () => {
 
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /Connecting to Codex.*Connected to Codex.*Reviewing app with/s);
+    assert.ok(result.stdout.includes('official review uses "openai/gpt-6-luna"'));
     assertPipedProgress(result, 'openai/codex-default');
   });
 
@@ -608,7 +609,7 @@ describe('homey app review', () => {
       [['--auth', 'codex', '--auth', 'api-key'], /Specify --auth only once/],
       [['--auth', 'codex', '--model', 'anthropic/claude-sonnet-4-6'], /--auth codex requires/],
       [['--auth', 'codex', '--model', 'openai/   '], /--auth codex requires/],
-      [['--auth', 'codex', '--model', 'gpt-5.4'], /--model must be/],
+      [['--auth', 'codex', '--model', 'gpt-6-luna'], /--model must be/],
       [['--auth', 'api-key'], /OPENAI_API_KEY is not set/],
     ];
 

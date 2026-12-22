@@ -29,7 +29,7 @@ or set `HOMEY_USB=1` for your shell session. Use `--no-usb` to override it.
 ## Reviewing an app
 
 Run `homey app review` from an app directory. The default uses `OPENAI_API_KEY` with
-`openai/gpt-5.4`. For Anthropic, set `ANTHROPIC_API_KEY` and choose an Anthropic model
+`openai/gpt-6-luna`. For Anthropic, set `ANTHROPIC_API_KEY` and choose an Anthropic model
 with `--model`.
 
 To use your ChatGPT plan, install [Codex CLI](https://developers.openai.com/codex/cli/)
