@@ -29,8 +29,8 @@ it('animates one line, keeps elapsed time across stages and stops redrawing', (t
   assert.equal(writes.at(-1), '');
 
   now = 128000;
-  progress.start('Reviewing app with openai/gpt-5.4');
-  assert.match(writes.at(-1), /Reviewing app with openai\/gpt-5\.4… \(2m 08s\)/);
+  progress.start('Reviewing app with openai/gpt-6-luna');
+  assert.match(writes.at(-1), /Reviewing app with openai\/gpt-6-luna… \(2m 08s\)/);
   terminal.columns = 26;
   t.mock.timers.tick(100);
   assert.ok(writes.at(-1).length < terminal.columns);

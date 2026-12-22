@@ -9,7 +9,7 @@ import AppPython from '../../../lib/AppPython.js';
 import { CodexReviewClient } from '../../../lib/app/CodexReviewClient.mjs';
 import { ReviewProgress } from '../../../lib/app/ReviewProgress.mjs';
 
-const DEFAULT_MODEL = 'openai/gpt-5.4';
+const DEFAULT_MODEL = 'openai/gpt-6-luna';
 const SUBMISSION_TYPES = ['new', 'update'];
 
 const PROVIDER_ENV = {
