@@ -11,9 +11,11 @@ afterEach(() => {
 
 describe('ZWave remote JSON loading', () => {
   it('returns parsed JSON on successful HTTPS responses', async () => {
-    mock.method(https, 'get', (url, options, callback) => {
+    mock.method(https, 'get', (url, ...args) => {
       assert.strictEqual(url, 'https://products.z-wavealliance.org/Products/123/JSON');
-      assert.strictEqual(options.rejectUnauthorized, false);
+      // TLS certificate verification must stay enabled: no options that relax it.
+      assert.strictEqual(args.length, 1);
+      const callback = args[0];
 
       const response = new EventEmitter();
       response.statusCode = 200;
@@ -35,7 +37,7 @@ describe('ZWave remote JSON loading', () => {
   });
 
   it('throws the expected error when status code is not successful', async () => {
-    mock.method(https, 'get', (_url, _options, callback) => {
+    mock.method(https, 'get', (_url, callback) => {
       const response = new EventEmitter();
       response.statusCode = 404;
       response.statusMessage = 'Not Found';
@@ -65,7 +67,7 @@ describe('ZWave remote JSON loading', () => {
   });
 
   it('throws the expected error when response stream emits an error', async () => {
-    mock.method(https, 'get', (_url, _options, callback) => {
+    mock.method(https, 'get', (_url, callback) => {
       const request = new EventEmitter();
       request.destroy = () => {};
 
