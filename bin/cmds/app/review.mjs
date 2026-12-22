@@ -109,14 +109,11 @@ export const handler = async (yargs) => {
       );
     }
 
-    const customInstructions = readCustomInstructions(appPath);
     const images = collectImages(appPath, manifest);
 
     if (!yargs.json) {
       Log.info(`→ Reviewing ${manifest.id}@${manifest.version} (${yargs.type}) with ${modelLabel}`);
-      Log.info(
-        `→ ${images.length} images selected for review${customInstructions ? ', app-specific instructions loaded' : ''}`,
-      );
+      Log.info(`→ ${images.length} images selected for review`);
       Log.info('→ Overlap with existing App Store apps is only checked in the official review');
     }
 
@@ -127,7 +124,7 @@ export const handler = async (yargs) => {
       brandColor: manifest.brandColor,
       submissionType: yargs.type,
       images,
-      customInstructions,
+      useLocalReviewInstructions: true,
       onExtracted: (extraction) => {
         reportExtraction(extraction, { destination, quiet: yargs.json, verbose: yargs.verbose });
       },
@@ -140,10 +137,11 @@ export const handler = async (yargs) => {
       renderResult(result, { duration, verbose: yargs.verbose });
     }
 
-    process.exit(result.verdict === 'reject' ? 1 : 0);
+    // Let Node drain large reviews when stdout is piped.
+    process.exitCode = result.verdict === 'reject' ? 1 : 0;
   } catch (err) {
     Log.error(err);
-    process.exit(1);
+    process.exitCode = 1;
   }
 };
 
@@ -222,6 +220,10 @@ function reportExtraction(
 
   const action = process.env.HOMEY_AI_REVIEW_DRY_RUN ? 'selected for' : 'will be sent to';
 
+  if (files.includes('.homeyreview.md')) {
+    Log.info('→ Local app-specific instructions loaded from .homeyreview.md');
+  }
+
   Log.info(
     `→ ${files.length} source files (${(totalSize / 1024).toFixed(1)}KB) ${action} ${destination}`,
   );
@@ -247,13 +249,6 @@ function reportExtraction(
       ),
     );
   }
-}
-
-function readCustomInstructions(appPath) {
-  const file = path.join(appPath, '.homeyreview.md');
-  if (!fs.existsSync(file)) return undefined;
-  const content = fs.readFileSync(file, 'utf-8').trim();
-  return content || undefined;
 }
 
 function collectImages(appPath, manifest) {

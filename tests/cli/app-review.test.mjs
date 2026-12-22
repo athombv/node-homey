@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { chmod, copyFile, readFile, symlink, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, copyFile, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -23,13 +23,22 @@ async function setupReview(t) {
 
 async function setupCodexReview(t, config = {}) {
   const { appPath, homeyHome } = await setupReview(t);
-  const executable = path.join(homeyHome, 'codex');
+  const fixture = new URL('../fixtures/codex.mjs', import.meta.url);
   const transcript = path.join(homeyHome, 'codex.jsonl');
 
   await writeFile(path.join(homeyHome, 'fake-codex.json'), JSON.stringify(config));
-  await copyFile(new URL('../fixtures/codex.mjs', import.meta.url), executable);
-  await chmod(executable, 0o755);
-  await symlink(process.execPath, path.join(homeyHome, 'node'));
+  if (process.platform === 'win32') {
+    const packageDir = path.join(homeyHome, 'node_modules', '@openai', 'codex');
+    await mkdir(path.join(packageDir, 'bin'), { recursive: true });
+    await writeFile(path.join(homeyHome, 'codex.cmd'), '@exit /b 1\r\n');
+    await writeFile(path.join(packageDir, 'package.json'), '{"type":"module"}');
+    await copyFile(fixture, path.join(packageDir, 'bin', 'codex.js'));
+  } else {
+    const executable = path.join(homeyHome, 'codex');
+    await copyFile(fixture, executable);
+    await chmod(executable, 0o755);
+    await symlink(process.execPath, path.join(homeyHome, 'node'));
+  }
 
   function run(args, env = {}) {
     return runHomey(['app', 'review', '--path', appPath, ...args], homeyHome, {
@@ -49,7 +58,7 @@ async function setupCodexReview(t, config = {}) {
     });
   }
 
-  return { run, transcript };
+  return { run, transcript, appPath };
 }
 
 // Run the real CLI asynchronously so the local provider can answer its request.
@@ -136,7 +145,7 @@ describe('homey app review', () => {
     assert.equal(body.model, 'gpt-5.4');
     const { content } = body.input[0];
     assert.match(content[0].text, /Submission type:\*\* new app/);
-    assert.match(content[0].text, /Check the fixture README\./);
+    assert.equal(content[0].text.match(/Check the fixture README\./g)?.length, 1);
     assert.match(content[0].text, /## app\.js\n/);
     assert.doesNotMatch(content[0].text, /## (env\.json|ignored\.txt)\n/);
     const images = content.filter((block) => {
@@ -261,7 +270,7 @@ describe('homey app review', () => {
       })
       .join('\n');
 
-    assert.match(text, /Check the fixture README\./);
+    assert.equal(text.match(/Check the fixture README\./g)?.length, 1);
     assert.match(text, /## app\.js\n/);
     assert.match(text, /class TestApp/);
     assert.doesNotMatch(
@@ -280,6 +289,35 @@ describe('homey app review', () => {
     }
   });
 
+  it('uses the redacted local instructions once and reports the redaction', async (t) => {
+    const { run, transcript, appPath } = await setupCodexReview(t);
+    const syntheticKey = 'sk-proj-AbCdEf0123456789AbCdEf0123456789';
+    await writeFile(path.join(appPath, '.homeyreview.md'), `Check the README. ${syntheticKey}`);
+
+    const result = run(['--auth', 'codex', '--verbose']);
+    const output = result.stdout + result.stderr;
+    assert.equal(result.status, 0, output);
+    assert.match(output, /redacted in: \.homeyreview\.md/);
+    const capture = await readFile(transcript, 'utf8');
+    assert.equal(capture.match(/Check the README\./g)?.length, 1);
+    assert.match(capture, /\[REDACTED:openai-key\]/);
+    assert.ok(!capture.includes(syntheticKey));
+  });
+
+  it('leaves ignored local instructions out of both the file list and the Codex request', async (t) => {
+    for (const ignoreFile of ['.homeyignore', '.gitignore']) {
+      const { run, transcript, appPath } = await setupCodexReview(t);
+      await appendFile(path.join(appPath, ignoreFile), '\n.homeyreview.md\n');
+
+      const result = run(['--auth', 'codex', '--verbose']);
+      const output = result.stdout + result.stderr;
+      assert.equal(result.status, 0, output);
+      assert.doesNotMatch(output, /app-specific instructions loaded|\.homeyreview\.md/);
+      const capture = await readFile(transcript, 'utf8');
+      assert.doesNotMatch(capture, /Check the fixture README\.|## Local app review instructions/);
+    }
+  });
+
   it('derives the verdict from Codex findings and removes null optional fields', async (t) => {
     const blocker = { ...warning, severity: 'blocker' };
     const text = JSON.stringify({
@@ -293,6 +331,21 @@ describe('homey app review', () => {
     const review = JSON.parse(result.stdout);
     assert.deepEqual(review.findings, [blocker]);
     assert.equal(review.verdict, 'reject');
+  });
+
+  it('drains large piped reviews before exiting in JSON and terminal modes', async (t) => {
+    // Exceed the pipe buffer while staying below spawnSync's 1 MiB capture limit.
+    const findings = [{ ...warning, explanation: warning.explanation.repeat(40_000) }];
+    const text = JSON.stringify({ findings, verdict: 'request_changes' });
+    const { run } = await setupCodexReview(t, { text });
+
+    const json = run(['--auth', 'codex', '--json']);
+    assert.equal(json.status, 0, json.stderr);
+    assert.deepEqual(JSON.parse(json.stdout).findings, findings);
+
+    const terminal = run(['--auth', 'codex']);
+    assert.equal(terminal.status, 0, terminal.stderr);
+    assert.match(terminal.stdout, /Verdict: .*REQUEST_CHANGES/);
   });
 
   it('requires an installed Codex CLI', async (t) => {
@@ -330,6 +383,46 @@ describe('homey app review', () => {
       assert.match(result.stdout + result.stderr, expected);
       assert.doesNotMatch(result.stdout + result.stderr, /private-output/);
     }
+  });
+
+  it('explains the Codex input limit without printing the raw error', async (t) => {
+    const { run } = await setupCodexReview(t, {
+      turnError: {
+        code: -32602,
+        message: 'private-output',
+        data: { input_error_code: 'input_too_large', max_chars: 1048576, actual_chars: 1050024 },
+      },
+    });
+    const result = run(['--auth', 'codex', '--json']);
+    const output = result.stdout + result.stderr;
+
+    assert.equal(result.status, 1);
+    assert.match(output, /1050024/);
+    assert.match(output, /1048576/);
+    assert.match(output, /\.homeyignore/);
+    assert.doesNotMatch(output, /private-output|login/i);
+  });
+
+  it('forwards proxy settings to Codex without passing provider overrides', async (t) => {
+    const proxies = {
+      HTTP_PROXY: 'http://localhost:8001',
+      HTTPS_PROXY: 'http://localhost:8002',
+      ALL_PROXY: 'http://localhost:8003',
+      NO_PROXY: 'localhost',
+    };
+    if (process.platform !== 'win32') {
+      proxies.https_proxy = 'http://localhost:8004';
+      proxies.no_proxy = '127.0.0.1';
+    }
+
+    const { run, transcript } = await setupCodexReview(t, { proxies });
+    const result = run(['--auth', 'codex', '--json'], proxies);
+
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const capture = await readFile(transcript, 'utf8');
+    const startup = JSON.parse(capture.split('\n', 1)[0]);
+    assert.equal(startup.proxiesMatch, true);
+    assert.deepEqual(startup.providerOverrides, []);
   });
 
   it('does not start Codex in a dry run', async (t) => {

@@ -45,7 +45,11 @@ through its OpenAI provider. Your local Codex configuration and managed policies
 Reviews count toward Codex usage limits. Codex uses your configured model by default.
 Use `--model openai/<model>` to select another model available to your account.
 
-This mode requires an isolated, temporary Codex thread with no tools or workspace access.
+Place app-specific guidance in `.homeyreview.md` at the root of your app. Both authentication
+modes apply the same ignore rules, file size limits and redaction as for source files.
+The reviewer includes this guidance once and keeps App Store rules in effect.
+
+Codex mode requires an isolated, temporary thread with no tools or workspace access.
 If sign-in or isolation fails, the review stops without falling back to an API key.
 
 To inspect the file list and exclusions before submitting anything, run
