@@ -6,6 +6,7 @@ import { AIReviewer } from '@homey/app-reviewer';
 import Log from '../../../lib/Log.js';
 import AppFactory from '../../../lib/AppFactory.js';
 import AppPython from '../../../lib/AppPython.js';
+import { CodexReviewClient } from '../../../lib/app/CodexReviewClient.mjs';
 
 const DEFAULT_MODEL = 'openai/gpt-5.4';
 const SUBMISSION_TYPES = ['new', 'update'];
@@ -37,10 +38,18 @@ export const builder = (yargs) => {
       description:
         'Submission type — "new" for first submission, "update" if the app is already live.',
     })
-    .option('model', {
-      default: DEFAULT_MODEL,
+    .option('auth', {
+      choices: ['api-key', 'codex'],
+      default: 'api-key',
       type: 'string',
-      description: `Model in "<provider>/<model>" form. Default: ${DEFAULT_MODEL}. Any other model prints a warning.`,
+      requiresArg: true,
+      description:
+        'Use a provider API key or the Codex CLI signed in with ChatGPT (OpenAI models only).',
+    })
+    .option('model', {
+      type: 'string',
+      requiresArg: true,
+      description: `Model in "<provider>/<model>" form. Defaults to ${DEFAULT_MODEL} with API keys or your configured Codex model with --auth codex.`,
     })
     .option('json', {
       type: 'boolean',
@@ -57,8 +66,9 @@ export const builder = (yargs) => {
     .epilogue(
       [
         'Data handling:',
-        "  The app's source files and images are sent to the model provider you select",
-        '  with --model (OpenAI or Anthropic), using your own API key. Files that may',
+        "  With --auth api-key, the app's source files and images go to OpenAI or",
+        '  Anthropic using your API key. With --auth codex, the Codex CLI sends them',
+        '  to OpenAI using your ChatGPT account. Run "codex login" first. Files that may',
         '  contain credentials (.env, env.json, .npmrc, private keys) are never sent,',
         '  files ignored by .homeyignore/.gitignore are skipped, and secret-shaped',
         '  values found in the remaining source are replaced with [REDACTED:…] markers.',
@@ -81,21 +91,10 @@ export const handler = async (yargs) => {
       );
     }
 
-    const { model } = yargs;
-    const slash = model.indexOf('/');
-    if (slash < 0) throw new Error(`--model must be "<provider>/<model>" (got "${model}")`);
-    const provider = model.slice(0, slash);
-    const envVar = PROVIDER_ENV[provider];
-    if (!envVar) {
-      throw new Error(
-        `Unsupported provider "${provider}". Supported: ${Object.keys(PROVIDER_ENV).join(', ')}.`,
-      );
-    }
-    if (!process.env[envVar] && !process.env.HOMEY_AI_REVIEW_DRY_RUN) {
-      throw new Error(
-        `${envVar} is not set. Create an API key and export it, e.g.:\n  export ${envVar}="sk-…"\n  homey app review`,
-      );
-    }
+    const { auth } = yargs;
+    const model = auth === 'codex' ? yargs.model : (yargs.model ?? DEFAULT_MODEL);
+    const modelLabel = model ?? 'the configured Codex model';
+    const { reviewer, destination } = createReviewer({ auth, model });
 
     // Structural rules are the validator's job: an app that fails publish
     // validation can never reach the store review, so don't spend tokens on it.
@@ -105,7 +104,7 @@ export const handler = async (yargs) => {
     if (model !== DEFAULT_MODEL && !yargs.json) {
       Log(
         colors.yellow(
-          `⚠  Using "${model}" — Athom's official review uses "${DEFAULT_MODEL}". Results may differ.`,
+          `⚠  Using ${modelLabel}. Athom's official review uses "${DEFAULT_MODEL}". Results may differ.`,
         ),
       );
     }
@@ -114,14 +113,13 @@ export const handler = async (yargs) => {
     const images = collectImages(appPath, manifest);
 
     if (!yargs.json) {
-      Log.info(`→ Reviewing ${manifest.id}@${manifest.version} (${yargs.type}) with ${model}`);
+      Log.info(`→ Reviewing ${manifest.id}@${manifest.version} (${yargs.type}) with ${modelLabel}`);
       Log.info(
-        `→ ${images.length} images will be reviewed${customInstructions ? ', app-specific instructions loaded' : ''}`,
+        `→ ${images.length} images selected for review${customInstructions ? ', app-specific instructions loaded' : ''}`,
       );
       Log.info('→ Overlap with existing App Store apps is only checked in the official review');
     }
 
-    const reviewer = new AIReviewer({ modelString: model });
     const t0 = Date.now();
     const result = await reviewer.review({
       appPath,
@@ -130,8 +128,9 @@ export const handler = async (yargs) => {
       submissionType: yargs.type,
       images,
       customInstructions,
-      onExtracted: (extraction) =>
-        reportExtraction(extraction, { provider, quiet: yargs.json, verbose: yargs.verbose }),
+      onExtracted: (extraction) => {
+        reportExtraction(extraction, { destination, quiet: yargs.json, verbose: yargs.verbose });
+      },
     });
     const duration = ((Date.now() - t0) / 1000).toFixed(1);
 
@@ -147,6 +146,53 @@ export const handler = async (yargs) => {
     process.exit(1);
   }
 };
+
+function createReviewer({ auth, model }) {
+  if (Array.isArray(auth)) {
+    throw new Error('Specify --auth only once.');
+  }
+
+  if (Array.isArray(model)) {
+    throw new Error('Specify --model only once.');
+  }
+
+  const slash = model?.indexOf('/');
+  if (slash === -1) {
+    throw new Error(`--model must be "<provider>/<model>" (got "${model}")`);
+  }
+
+  const provider = model?.slice(0, slash);
+
+  if (auth === 'codex') {
+    const modelName = model?.slice(slash + 1).trim();
+
+    if (model !== undefined && (provider !== 'openai' || !modelName)) {
+      throw new Error(
+        '--auth codex requires an OpenAI model. Use --model "openai/<model>" or omit --model.',
+      );
+    }
+
+    const client = new CodexReviewClient({ model: modelName });
+
+    return { reviewer: new AIReviewer({ client }), destination: 'OpenAI via Codex' };
+  }
+
+  if (!Object.hasOwn(PROVIDER_ENV, provider)) {
+    throw new Error(
+      `Unsupported provider "${provider}". Supported: ${Object.keys(PROVIDER_ENV).join(', ')}.`,
+    );
+  }
+
+  const envVar = PROVIDER_ENV[provider];
+
+  if (!process.env[envVar] && !process.env.HOMEY_AI_REVIEW_DRY_RUN) {
+    throw new Error(
+      `${envVar} is not set. Create an API key and export it, e.g.:\n  export ${envVar}="sk-…"\n  homey app review`,
+    );
+  }
+
+  return { reviewer: new AIReviewer({ modelString: model }), destination: provider };
+}
 
 /**
  * Same check `homey app validate` does. With --json, its progress output goes
@@ -170,12 +216,14 @@ async function validateForPublish(appPath, { quiet }) {
  */
 function reportExtraction(
   { files, excluded, redactions, totalSize },
-  { provider, quiet, verbose },
+  { destination, quiet, verbose },
 ) {
   if (quiet) return;
 
+  const action = process.env.HOMEY_AI_REVIEW_DRY_RUN ? 'selected for' : 'will be sent to';
+
   Log.info(
-    `→ ${files.length} source files (${(totalSize / 1024).toFixed(1)}KB) will be sent to ${provider}`,
+    `→ ${files.length} source files (${(totalSize / 1024).toFixed(1)}KB) ${action} ${destination}`,
   );
   if (verbose) {
     for (const file of files) Log(colors.grey(`    ${file}`));

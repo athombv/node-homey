@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { chmod, copyFile, readFile, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -18,6 +19,37 @@ async function setupReview(t) {
 
   await writeFile(path.join(appPath, '.homeyreview.md'), 'Check the fixture README.');
   return { appPath, homeyHome };
+}
+
+async function setupCodexReview(t, config = {}) {
+  const { appPath, homeyHome } = await setupReview(t);
+  const executable = path.join(homeyHome, 'codex');
+  const transcript = path.join(homeyHome, 'codex.jsonl');
+
+  await writeFile(path.join(homeyHome, 'fake-codex.json'), JSON.stringify(config));
+  await copyFile(new URL('../fixtures/codex.mjs', import.meta.url), executable);
+  await chmod(executable, 0o755);
+  await symlink(process.execPath, path.join(homeyHome, 'node'));
+
+  function run(args, env = {}) {
+    return runHomey(['app', 'review', '--path', appPath, ...args], homeyHome, {
+      timeout: 30000,
+      env: {
+        HOME: homeyHome,
+        CODEX_HOME: homeyHome,
+        PATH: homeyHome,
+        HOMEY_AI_REVIEW_DRY_RUN: undefined,
+        OPENAI_API_KEY: undefined,
+        CODEX_API_KEY: 'test',
+        ANTHROPIC_API_KEY: 'test',
+        OPENAI_BASE_URL: 'http://127.0.0.1:1/v1',
+        ANTHROPIC_BASE_URL: 'http://127.0.0.1:1',
+        ...env,
+      },
+    });
+  }
+
+  return { run, transcript };
 }
 
 // Run the real CLI asynchronously so the local provider can answer its request.
@@ -166,5 +198,183 @@ describe('homey app review', () => {
     assert.match(output, /NOT sent: env\.json/);
     assert.doesNotMatch(output, /ignored\.txt/);
     assert.match(output, /HOMEY_AI_REVIEW_DRY_RUN is set/);
+  });
+
+  it('reviews via Codex without an OpenAI API key using only the extracted app content', async (t) => {
+    const { run, transcript } = await setupCodexReview(t);
+    const result = run(['--auth', 'codex', '--json']);
+
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+
+    const review = JSON.parse(result.stdout);
+
+    assert.equal(review.model, 'codex-default');
+    assert.equal(review.providerSessionId, 'thread-1');
+    assert.deepEqual(review.tokensUsed, { input: 38, cacheRead: 10, cacheCreate: 2, output: 8 });
+    assert.equal(review.verdict, 'approve');
+    assert.deepEqual(review.findings, []);
+
+    const capture = await readFile(transcript, 'utf8');
+    const [startup, ...requests] = capture
+      .trim()
+      .split('\n')
+      .map((line) => {
+        return JSON.parse(line);
+      });
+    const methods = requests.map((request) => {
+      return request.method;
+    });
+
+    assert.deepEqual(startup.args, ['app-server', '--stdio']);
+    assert.deepEqual(startup.apiKeys, []);
+    assert.equal(existsSync(startup.cwd), false);
+    assert.deepEqual(methods, [
+      'initialize',
+      'initialized',
+      'account/read',
+      'thread/start',
+      'turn/start',
+    ]);
+    const thread = requests[3].params;
+
+    assert.equal(thread.model, undefined);
+    assert.equal(thread.modelProvider, 'openai');
+    assert.equal(thread.allowProviderModelFallback, false);
+    assert.equal(thread.ephemeral, true);
+    assert.equal(thread.isolatedDynamicTools, true);
+    assert.deepEqual(thread.dynamicTools, []);
+    assert.deepEqual(thread.environments, []);
+    assert.match(thread.developerInstructions, /Homey App Store/i);
+
+    const { threadId, input, outputSchema } = requests[4].params;
+    const finding = outputSchema.properties.findings.items;
+
+    assert.equal(threadId, 'thread-1');
+    assert.equal(outputSchema.additionalProperties, false);
+    assert.equal(finding.additionalProperties, false);
+    assert.deepEqual(finding.required.toSorted(), Object.keys(finding.properties).sort());
+    assert.deepEqual(finding.properties.guidelineRef.type, ['string', 'null']);
+
+    const text = input
+      .map((block) => {
+        return block.text;
+      })
+      .join('\n');
+
+    assert.match(text, /Check the fixture README\./);
+    assert.match(text, /## app\.js\n/);
+    assert.match(text, /class TestApp/);
+    assert.doesNotMatch(
+      capture,
+      /FIXTURE_SECRET|not-a-real-secret|This file must not be included in a build/,
+    );
+
+    const images = input.filter((block) => {
+      return block.type === 'image';
+    });
+
+    assert.equal(images.length, 4);
+
+    for (const image of images) {
+      assert.match(image.url, /^data:image\/[^;]+;base64,/);
+    }
+  });
+
+  it('derives the verdict from Codex findings and removes null optional fields', async (t) => {
+    const blocker = { ...warning, severity: 'blocker' };
+    const text = JSON.stringify({
+      findings: [{ ...blocker, guidelineRef: null, evidence: null }],
+      verdict: 'approve',
+    });
+    const { run } = await setupCodexReview(t, { text });
+    const result = run(['--auth', 'codex', '--json']);
+
+    assert.equal(result.status, 1, result.stderr);
+    const review = JSON.parse(result.stdout);
+    assert.deepEqual(review.findings, [blocker]);
+    assert.equal(review.verdict, 'reject');
+  });
+
+  it('requires an installed Codex CLI', async (t) => {
+    const { run } = await setupCodexReview(t);
+    const result = run(['--auth', 'codex'], { PATH: '' });
+    assert.equal(result.status, 1);
+    assert.match(result.stdout + result.stderr, /Install Codex CLI/);
+  });
+
+  it('stops before sending app files if ChatGPT sign-in or isolation is unavailable', async (t) => {
+    for (const [config, expected] of [
+      [{ account: 'apiKey' }, /codex login/],
+      [{ isolated: false }, /isolated OpenAI review/],
+      [{ provider: 'other' }, /isolated OpenAI review/],
+    ]) {
+      const { run, transcript } = await setupCodexReview(t, config);
+      const result = run(['--auth', 'codex'], { OPENAI_API_KEY: 'test' });
+
+      assert.equal(result.status, 1);
+      assert.match(result.stdout + result.stderr, expected);
+      assert.doesNotMatch(await readFile(transcript, 'utf8'), /turn\/start|class TestApp/);
+    }
+  });
+
+  it('rejects partial or malformed Codex reviews without printing model output', async (t) => {
+    for (const [config, expected] of [
+      [{ status: 'failed' }, /Codex usage limit/],
+      [{ text: 'private-output' }, /JSON review/],
+      [{ text: '{}' }, /incomplete review/],
+    ]) {
+      const { run } = await setupCodexReview(t, config);
+      const result = run(['--auth', 'codex', '--json']);
+
+      assert.equal(result.status, 1);
+      assert.match(result.stdout + result.stderr, expected);
+      assert.doesNotMatch(result.stdout + result.stderr, /private-output/);
+    }
+  });
+
+  it('does not start Codex in a dry run', async (t) => {
+    const { run, transcript } = await setupCodexReview(t);
+    const result = run(['--auth', 'codex', '--verbose'], { HOMEY_AI_REVIEW_DRY_RUN: '1' });
+    const output = result.stdout + result.stderr;
+
+    assert.equal(result.status, 1, output);
+    assert.match(output, /selected for OpenAI via Codex/);
+    assert.match(output, /HOMEY_AI_REVIEW_DRY_RUN is set/);
+    assert.equal(existsSync(transcript), false);
+  });
+
+  it('uses the selected Codex model even when an OpenAI API key is configured', async (t) => {
+    const { run, transcript } = await setupCodexReview(t);
+    const result = run(['--auth', 'codex', '--model', 'openai/gpt-5.3-codex', '--json'], {
+      OPENAI_API_KEY: 'test',
+    });
+
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    assert.equal(JSON.parse(result.stdout).model, 'gpt-5.3-codex');
+
+    const capture = await readFile(transcript, 'utf8');
+    const startup = JSON.parse(capture.split('\n', 1)[0]);
+    assert.deepEqual(startup.apiKeys, []);
+  });
+
+  it('rejects invalid authentication and Codex models before starting a review', async (t) => {
+    const { run, transcript } = await setupCodexReview(t);
+    const invalidOptions = [
+      [['--auth', 'unknown'], /Invalid values/],
+      [['--auth', 'codex', '--auth', 'api-key'], /Specify --auth only once/],
+      [['--auth', 'codex', '--model', 'anthropic/claude-sonnet-4-6'], /--auth codex requires/],
+      [['--auth', 'codex', '--model', 'openai/   '], /--auth codex requires/],
+      [['--auth', 'codex', '--model', 'gpt-5.4'], /--model must be/],
+      [['--auth', 'api-key'], /OPENAI_API_KEY is not set/],
+    ];
+
+    for (const [args, expected] of invalidOptions) {
+      const result = run(args);
+
+      assert.equal(result.status, 1, args.join(' '));
+      assert.match(result.stdout + result.stderr, expected, args.join(' '));
+    }
+
+    assert.equal(existsSync(transcript), false);
   });
 });

@@ -26,6 +26,32 @@ or `homey whoami --refresh` to update both. If you hit a rate limit, wait a minu
 USB discovery is off by default. Use `--usb` for one command, such as `homey app run --usb`,
 or set `HOMEY_USB=1` for your shell session. Use `--no-usb` to override it.
 
+## Reviewing an app
+
+Run `homey app review` from an app directory. The default uses `OPENAI_API_KEY` with
+`openai/gpt-5.4`. For Anthropic, set `ANTHROPIC_API_KEY` and choose an Anthropic model
+with `--model`.
+
+To use your ChatGPT plan, install [Codex CLI](https://developers.openai.com/codex/cli/)
+0.179.0 or newer, sign in with ChatGPT, and run the review locally.
+
+```bash
+codex login
+homey app review --auth codex
+```
+
+Codex sends the review prompt, filtered source, app-specific instructions and images
+through its OpenAI provider. Your local Codex configuration and managed policies apply.
+Reviews count toward Codex usage limits. Codex uses your configured model by default.
+Use `--model openai/<model>` to select another model available to your account.
+
+This mode requires an isolated, temporary Codex thread with no tools or workspace access.
+If sign-in or isolation fails, the review stops without falling back to an API key.
+
+To inspect the file list and exclusions before submitting anything, run
+`HOMEY_AI_REVIEW_DRY_RUN=1 homey app review --auth codex --verbose`. This intentionally
+exits with an error before starting Codex.
+
 ## Publishing from CI
 
 Save your personal access token from [Homey Developer Tools](https://tools.developer.homey.app/me)
