@@ -26,6 +26,81 @@ or `homey whoami --refresh` to update both. If you hit a rate limit, wait a minu
 USB discovery is off by default. Use `--usb` for one command, such as `homey app run --usb`,
 or set `HOMEY_USB=1` for your shell session. Use `--no-usb` to override it.
 
+## Reviewing an app
+
+Run `homey app review` from an app directory. The default uses `OPENAI_API_KEY` with
+`openai/gpt-6-luna`. For Anthropic, set `ANTHROPIC_API_KEY` and choose an Anthropic model
+with `--model`.
+
+To use your ChatGPT plan, install [Codex CLI](https://developers.openai.com/codex/cli/)
+0.179.0 or newer, sign in with ChatGPT, and run the review locally.
+
+```bash
+codex login
+homey app review --auth codex
+```
+
+Codex sends the review prompt, filtered source, app-specific instructions and images
+through its OpenAI provider. Your local Codex configuration and managed policies apply.
+Reviews count toward Codex usage limits. Codex uses your configured model by default.
+Use `--model openai/<model>` to select another model available to your account.
+
+To use your Claude plan, install the unmodified [Claude Code CLI](https://code.claude.com/docs/en/cli-reference)
+on your PATH and sign in directly with Anthropic. This integration was tested
+with Claude Code 2.1.355. On Windows, Homey can launch either the native installation
+or the executable installed by npm.
+
+```bash
+claude auth login
+homey app review --auth claude
+```
+
+Homey checks for a first-party Claude plan login and runs the local `claude -p` command.
+Use `--model anthropic/sonnet` to select a model or omit `--model` for Claude Code’s
+default in restricted mode. Homey resolves a relative `CLAUDE_CONFIG_DIR` from your
+current directory and honors `CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK=1`.
+Homey leaves [authentication](https://code.claude.com/docs/en/legal-and-compliance)
+to Claude Code. It does not read login credentials, forward provider keys or fall back
+to API authentication. Signed-in reviews
+[count toward your plan limits](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan).
+If your organization enables [usage credits](https://support.claude.com/en/articles/12005970-manage-usage-credits-for-team-and-seat-based-enterprise-plans),
+reviews can incur charges after your included usage runs out.
+
+Claude Code sends the review prompt, filtered source, app-specific instructions and
+images to Anthropic. Homey runs it in a temporary directory with safe and restricted
+modes, built-in and MCP tools disabled, and session persistence off. Before sending app
+content, Homey checks the active process’s plan, permission mode, tool restrictions and
+MCP server list. If Claude Code cannot confirm these settings, the review stops.
+Claude Code reports the exact tool list only after receiving input. At that point,
+Homey stops the review if any tool other than structured output is available.
+
+Admin policies and managed hooks can still apply. An exclusive
+[managed MCP configuration](https://code.claude.com/docs/en/managed-mcp) prevents startup.
+Check your organization’s policies before submitting code.
+
+During a review, the CLI shows the model and elapsed time. With either local CLI, the model
+appears when the session starts. Piped output uses one line per stage and
+`--json` keeps progress out of the result. Press Ctrl+C to stop waiting and exit
+with code 130. The provider may still process a request it already received.
+
+Place app-specific guidance in `.homeyreview.md` at the root of your app. All authentication
+modes apply the same ignore rules, file size limits and redaction as for source files.
+The reviewer includes nonblank guidance once and keeps App Store rules in effect.
+
+The reviewer also applies `.gitignore` and `.homeyignore` to app images. Use `--verbose`
+or a dry run to see which app images were selected. Required assets still need to pass
+publish validation.
+
+Codex mode requires an isolated, temporary thread with no tools or workspace access.
+If sign-in or isolation fails, the review stops without falling back to an API key.
+Homey forwards proxy settings and the certificate bundle paths in `CODEX_CA_CERTIFICATE`
+and `SSL_CERT_FILE` to Codex. Relative paths resolve from the directory where you run Homey.
+
+To inspect the file list and exclusions before submitting anything, run
+`HOMEY_AI_REVIEW_DRY_RUN=1 homey app review --auth codex --verbose`. Replace `codex` with `claude`
+to preview a Claude Code review. A dry run intentionally exits with an error before
+starting either CLI.
+
 ## Publishing from CI
 
 Save your personal access token from [Homey Developer Tools](https://tools.developer.homey.app/me)

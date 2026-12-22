@@ -1,4 +1,4 @@
-name: CI - Lint
+name: ✅ CI - Lint
 
 on:
   workflow_dispatch:
@@ -30,4 +30,5 @@ jobs:
       # Lint
       - run: |
           npm ci --ignore-scripts --audit=false
+          npm run prettier:check
           npm run lint

@@ -1,11 +1,11 @@
-name: Release - Slack Notifications
+name: 📦 Release - Slack Notifications
 
 on:
   workflow_dispatch:
     inputs:
       operation:
         type: choice
-        description: Preview in development-slack-test or send an announcement to development-notifications
+        description: Preview in development-slack-test or send an announcement to testing-homey-developer-platform
         required: true
         default: slack-preview
         options:
@@ -16,15 +16,16 @@ on:
         description: Git tag (default production, specify vX.Y.Z-alpha.N or vX.Y.Z-beta.N for a prerelease)
         required: false
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   notify:
+    if: github.ref == 'refs/heads/develop'
+    # GitHub requires push access to see draft releases in a preview.
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
-      - name: Require maintained notification workflow
-        run: test "$GITHUB_REF" = refs/heads/develop
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -42,7 +43,7 @@ jobs:
         env:
           OPERATION: ${{ inputs.operation }}
           SLACK_TEST_CHANNEL_ID: ${{ vars.SLACK_DEVELOPMENT_SLACK_TEST_CHANNEL_ID }}
-          SLACK_PRODUCTION_CHANNEL_ID: ${{ vars.SLACK_DEVELOPMENT_NOTIFICATIONS_CHANNEL_ID }}
+          SLACK_PRODUCTION_CHANNEL_ID: ${{ vars.SLACK_TESTING_HOMEY_DEVELOPER_PLATFORM_CHANNEL_ID }}
         run: |
           set -euo pipefail
           case "$OPERATION" in

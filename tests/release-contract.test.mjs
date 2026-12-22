@@ -31,7 +31,7 @@ const alpha = alphaOnly ? release.jobs.publish : release.jobs.alpha;
 
 test('manual release defaults to an automatic alpha dry run', () => {
   const { inputs } = release.on.workflow_dispatch;
-  assert.equal(release.name, 'Release - Create Version');
+  assert.equal(release.name, '📦 Release - Create Version');
   assert.equal(inputs.channel.default, 'alpha');
   assert.deepEqual(inputs.channel.options, alphaOnly ? ['alpha'] : ['alpha', 'beta', 'stable']);
   assert.equal(inputs.dry_run.type, 'boolean');
@@ -141,7 +141,7 @@ test('Slack defaults to a preview and passes channel routing separately from sel
   );
   assert.equal(
     render.env.SLACK_PRODUCTION_CHANNEL_ID,
-    '${{ vars.SLACK_DEVELOPMENT_NOTIFICATIONS_CHANNEL_ID }}',
+    '${{ vars.SLACK_TESTING_HOMEY_DEVELOPER_PLATFORM_CHANNEL_ID }}',
   );
 });
 
@@ -213,4 +213,233 @@ test('Slack trims the selected channel and rejects invalid destinations before d
   assert.throws(() => {
     payload('slack-resend', 'CTEST123', 'CONE CTWO');
   });
+});
+
+test('only successful npm uploads expose a version for the Slack jobs', () => {
+  const { deployment, announcement, publish, availability } = release.jobs;
+  const jobs = alphaOnly ? [alpha] : [alpha, publish];
+  for (const job of jobs) {
+    const uploads = job.steps.filter(({ run }) => {
+      return run?.startsWith('npm publish ') && !run.includes('--dry-run');
+    });
+    assert.ok(uploads.length > 0);
+    for (const upload of uploads) {
+      assert.match(upload.if, /steps.package_status.outputs.publish == 'true'/);
+      assert.ok(job.outputs.published_version.includes(`steps.${upload.id}.outcome == 'success'`));
+    }
+    assert.doesNotMatch(JSON.stringify(job), /SLACK_HOMEY_GITHUB_APP/);
+  }
+
+  if (alphaOnly) {
+    assert.equal(deployment.needs, 'publish');
+    assert.equal(announcement.needs, 'publish');
+  } else {
+    assert.deepEqual(availability.needs, ['alpha', 'publish']);
+    assert.equal(deployment.needs, 'availability');
+    assert.deepEqual(announcement.needs, ['availability', 'publish']);
+  }
+  assert.equal(
+    deployment.steps[0].env.CHANNEL,
+    '${{ vars.SLACK_DEVELOPMENT_NOTIFICATIONS_CHANNEL_ID }}',
+  );
+  assert.ok(deployment.steps[1].with.payload.includes('steps.destination.outputs.channel'));
+  assert.doesNotMatch(deployment.steps[1].with.payload, /changelog|release.body/i);
+
+  const prepare = step(announcement.steps, 'node .github/slack/release.mjs');
+  assert.equal(
+    prepare.env.CHANNEL,
+    '${{ vars.SLACK_TESTING_HOMEY_DEVELOPER_PLATFORM_CHANNEL_ID }}',
+  );
+  if (alphaOnly) {
+    assert.ok(deployment.if.includes("needs.publish.outputs.published_version != ''"));
+    assert.ok(announcement.if.includes("needs.publish.outputs.published_version != ''"));
+    return;
+  }
+
+  assert.equal(prepare.env.VERSION, '${{ needs.availability.outputs.version }}');
+  assert.match(deployment.if, /needs.availability.result == 'success'/);
+  assert.match(announcement.if, /needs.availability.result == 'success'/);
+  assert.match(
+    announcement.if,
+    /github.ref == 'refs\/heads\/develop' \|\| needs.publish.outputs.announce == 'true'/,
+  );
+});
+
+test('delivery requires a verified download of a newly uploaded package', () => {
+  if (alphaOnly) return;
+  const { publish, availability, report } = release.jobs;
+
+  for (const job of [alpha, publish]) {
+    assert.equal(job.outputs.integrity, '${{ steps.package_status.outputs.integrity }}');
+  }
+  assert.ok(availability.if.includes("needs.publish.outputs.published_version != ''"));
+  assert.ok(availability.if.includes("needs.alpha.outputs.published_version != ''"));
+  assert.deepEqual(availability.permissions, { contents: 'read' });
+  assert.doesNotMatch(JSON.stringify(availability), /npm publish|git push|secrets\./);
+
+  const verify = step(availability.steps, 'node scripts/npm-availability.mjs');
+  assert.equal(verify.env.DIST_TAG, "${{ needs.publish.outputs.dist_tag || 'alpha' }}");
+  assert.equal(
+    verify.env.PACKAGE_INTEGRITY,
+    '${{ needs.alpha.outputs.integrity || needs.publish.outputs.integrity }}',
+  );
+  assert.equal(
+    verify.env.VERSION,
+    '${{ needs.alpha.outputs.published_version || needs.publish.outputs.published_version }}',
+  );
+  assert.equal(availability.outputs.version, '${{ steps.verify.outputs.version }}');
+  assert.equal(report.if, availability.if);
+  for (const job of ['availability', 'deployment', 'announcement', 'dashboard']) {
+    assert.ok(report.needs.includes(job));
+  }
+});
+
+test('the automatic alpha uses the short message and the new testing channel', (t) => {
+  if (
+    !process.env.CI &&
+    (spawnSync('jq', ['--version']).status !== 0 || spawnSync('bash', ['--version']).status !== 0)
+  ) {
+    t.skip('Requires the workflow runner tools bash and jq');
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'homey-alpha-'));
+  t.after(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const output = join(dir, 'deployment-output');
+  const normalize = release.jobs.deployment.steps[0];
+  execFileSync('bash', ['-ec', normalize.run], {
+    env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, CHANNEL: 'CDEPLOY ' },
+  });
+  assert.equal(readFileSync(output, 'utf8'), 'channel=CDEPLOY\n');
+  const prepare = step(release.jobs.announcement.steps, 'node .github/slack/release.mjs');
+  execFileSync('bash', ['-ec', prepare.run], {
+    cwd: root,
+    env: {
+      PATH: process.env.PATH,
+      RUNNER_TEMP: dir,
+      VERSION: '1.2.3-alpha.4',
+      CHANNEL: 'CPLATFORM',
+    },
+  });
+  const payload = JSON.parse(readFileSync(join(dir, 'slack-release-notification.json'), 'utf8'));
+  assert.equal(payload.channel, 'CPLATFORM');
+  assert.equal(payload.username, 'Homey Developer Platform');
+  assert.match(payload.icon_url, /^https:\/\/raw\.githubusercontent\.com\/athombv\/node-homey\//);
+  assert.equal(payload.blocks.length, 1);
+  assert.ok(payload.text.includes(`https://www.npmjs.com/package/${name}/v/1.2.3-alpha.4`));
+  assert.doesNotMatch(payload.text, /Preview|changelog/i);
+});
+
+test('the dashboard follows npm deployments, including betas, independently of Slack delivery', () => {
+  const { dashboard, deployment } = release.jobs;
+  assert.equal(dashboard.if, deployment.if);
+  assert.deepEqual(dashboard.needs, deployment.needs);
+  assert.equal(dashboard.uses, './.github/workflows/platform-refresh.yml');
+  if (alphaOnly) {
+    assert.ok(dashboard.with.version.includes('needs.publish.outputs.published_version'));
+  } else {
+    assert.equal(dashboard.with.version, '${{ needs.availability.outputs.version }}');
+  }
+
+  const { dispatch } = workflow('platform-refresh').jobs;
+  assert.equal(dispatch.steps.length, 1);
+  const [send] = dispatch.steps;
+  assert.equal(send.uses, undefined);
+  assert.ok(send.run.includes('athombv/homey-developer-platform'));
+  assert.ok(send.run.includes('actions/workflows/dashboard.yml/dispatches'));
+  assert.ok(send.run.includes(`published="${name}@$VERSION"`));
+  assert.ok(send.run.includes('-f ref=master'));
+});
+
+test('dashboard tracks the dispatched run and propagates its result', (t) => {
+  if (alphaOnly) return;
+  if (!process.env.CI && spawnSync('bash', ['--version']).status !== 0) {
+    t.skip('Requires the workflow runner tool bash');
+    return;
+  }
+  const refresh = workflow('platform-refresh');
+  const { dispatch } = refresh.jobs;
+  assert.equal(dispatch.outputs.run_id, '${{ steps.request.outputs.run_id }}');
+  assert.equal(
+    refresh.on.workflow_call.outputs.run_id.value,
+    '${{ jobs.dispatch.outputs.run_id }}',
+  );
+  assert.ok(dispatch['timeout-minutes'] > 0);
+
+  const cwd = mkdtempSync(join(tmpdir(), 'homey-dashboard-'));
+  t.after(() => {
+    rmSync(cwd, { force: true, recursive: true });
+  });
+
+  // Exercise the actual dispatch script with no credentials or network calls.
+  const script = `
+    gh() {
+      case "$*" in
+        *POST*dashboard.yml/dispatches*"inputs[published]=$EXPECTED"*) echo "$RUN_ID" ;;
+        "api repos/athombv/homey-developer-platform/actions/runs/42 "*)
+          if [[ -f waited ]]; then echo "$RESULT"; else echo pending; fi ;;
+        *) exit 2 ;;
+      esac
+    }
+    sleep() { echo waited > waited; }
+    ${dispatch.steps[0].run}
+  `;
+  function run(version, result, runId = '42') {
+    return spawnSync('bash', ['-c', script], {
+      cwd,
+      env: {
+        VERSION: version,
+        EXPECTED: version ? `${name}@${version}` : '',
+        RUN_ID: runId,
+        RESULT: result,
+        GITHUB_OUTPUT: 'outputs',
+        GITHUB_STEP_SUMMARY: 'summary',
+      },
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+  }
+
+  const success = run('1.2.3-beta.1', 'success');
+  assert.equal(success.status, 0, success.stderr);
+  assert.equal(readFileSync(join(cwd, 'outputs'), 'utf8'), 'run_id=42\n');
+  assert.match(readFileSync(join(cwd, 'summary'), 'utf8'), /actions\/runs\/42/);
+  assert.equal(run('', 'success').status, 0);
+  assert.equal(run('1.2.3', 'failure').status, 1);
+  assert.equal(run('1.2.3', 'success', 'null').status, 1);
+});
+
+test('changelog generation and beta announcements are opt-in and skipped on dry runs', () => {
+  const { inputs } = release.on.workflow_dispatch;
+  assert.equal(inputs.generate_changelog.default, false);
+  assert.equal(inputs.announce_beta.default, false);
+  assert.equal(release.jobs.version.with.announce_beta, '${{ inputs.announce_beta }}');
+  const { changelog, publish } = release.jobs;
+  assert.equal(changelog.needs, 'version');
+  assert.equal(changelog.if, 'inputs.generate_changelog && !inputs.dry_run');
+  assert.deepEqual(Object.keys(changelog.secrets), ['COPILOT_GITHUB_TOKEN']);
+  assert.equal(changelog.with['body-hash'], '${{ needs.version.outputs.body_hash }}');
+  assert.equal(changelog.with['draft-id'], '${{ needs.version.outputs.draft_id }}');
+  assert.equal(
+    workflow('generate-changelog.lock').on.workflow_dispatch.inputs['dry-run'].default,
+    true,
+  );
+  const draft = step(
+    workflow('npm-version').jobs.version.steps,
+    'node scripts/changelog.mjs create',
+  );
+  assert.equal(draft.if, '${{ !inputs.dry_run }}');
+  const notes = step(publish.steps, 'node .github/slack/announcement.mjs promotion');
+  assert.equal(publish.outputs.announce, '${{ steps.notes.outputs.announce }}');
+  assert.ok(
+    publish.steps.indexOf(notes) <
+      publish.steps.findIndex(({ run }) => {
+        return run?.startsWith('npm publish ');
+      }),
+  );
+  assert.equal(
+    workflow('promote-release').jobs.promote.if,
+    "github.event_name != 'release' || !github.event.release.prerelease",
+  );
 });
