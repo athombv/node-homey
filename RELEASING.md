@@ -1,6 +1,6 @@
 # Releasing Homey CLI
 
-Open **Actions → Release - Create Version**, select `develop`, and choose a channel.
+Open **Actions → 📦 Release - Create Version**, select `develop`, and choose a channel.
 Leave **Validate and pack without publishing or changing Git** enabled for a dry run.
 Review the selected version and source commit before disabling it. Normal development
 merges never publish. A dry run does not reserve a version or test publishing authentication.
@@ -33,7 +33,7 @@ gh workflow run publish-package-npm.yml --ref develop -f channel=beta -f version
 
 ## Branch builds
 
-Run **Development - Build Branch** on the branch under test. Download the
+Run **🛠️ Development - Build Branch** on the branch under test. Download the
 `branch-<commit>` artifact, extract the archive and install the included tarball
 with `npm install --global ./homey-X.Y.Z-branch.RUN.ATTEMPT.tgz` using its actual filename.
 This workflow uses a runner-only version. It creates no Git refs or public npm versions.
@@ -47,7 +47,7 @@ No promotion PR or GitHub Release is created. Slack reports alpha availability.
 
 ## Edit release notes
 
-**Release - Create Version** creates a GitHub draft with generated notes for
+**📦 Release - Create Version** creates a GitHub draft with generated notes for
 beta and stable versions. Edit the Markdown directly. Both options default to off.
 
 - **Generate a developer changelog with AI** asks Copilot to replace the initial
@@ -63,7 +63,7 @@ previous beta of the same version. A first beta and a stable release compare
 with production. Historical tags without a recorded baseline use Git history.
 
 Version dry runs skip drafts, Copilot, promotions and notifications. To preview
-AI notes for an existing tag, run **Release - Generate Changelog** on `develop`
+AI notes for an existing tag, run **📦 Release - Generate Changelog** on `develop`
 with **dry-run** enabled. This writes the proposal to the Actions summary only.
 Disable dry-run only to replace the notes on an existing draft. The workflow
 checks the draft and tag again before saving and refuses published releases.
@@ -85,7 +85,7 @@ When ready for stable, select `stable` and `auto` on `develop`.
 
 ## Stable releases
 
-1. Run **Release - Create Version** on `develop` with channel `stable`.
+1. Run **📦 Release - Create Version** on `develop` with channel `stable`.
 2. Review the draft GitHub Release and the pull request from `release/vX.Y.Z` to `master`.
    The workflow pushes the version commit to `develop`, the annotated tag and the release
    branch atomically. Later changes on `develop` stay out of the pull request.
@@ -127,8 +127,8 @@ repository. It reads current registry tags and maintains the Slack topic and
 one pinned message. A skipped upload or dry run sends no request. Dashboard
 delivery runs independently of the release announcement.
 
-To refresh without publishing or posting a release, run **Slack - Refresh
-Developer Platform dashboard** on `develop`. This dispatches the central
+To refresh without publishing or posting a release, run **💬 Slack - Refresh
+Developer Platform Dashboard** on `develop`. This dispatches the central
 workflow on `master`. The dispatch job uses the existing organization bot
 credential and does not check out code. If dispatch succeeds but the dashboard
 is stale, check the central workflow run.
@@ -147,7 +147,7 @@ prerelease text. The message includes install instructions and links.
 A beta preview needs the tag and a GitHub draft or published prerelease.
 A resend needs published notes and the current npm version.
 
-To send a message manually, open **Actions → Release - Slack Notifications** on
+To send a message manually, open **Actions → 📦 Release - Slack Notifications** on
 `develop`. Leave `release_tag` blank for the current production release. Enter
 `vX.Y.Z-alpha.N` or `vX.Y.Z-beta.N` to select a prerelease. This workflow never
 publishes a package or changes Git.

@@ -1,4 +1,4 @@
-name: Maintenance - Update homey-lib
+name: 🔧 Maintenance - Update Homey Lib
 
 on:
   repository_dispatch:
