@@ -45,6 +45,11 @@ through its OpenAI provider. Your local Codex configuration and managed policies
 Reviews count toward Codex usage limits. Codex uses your configured model by default.
 Use `--model openai/<model>` to select another model available to your account.
 
+During a review, the CLI shows the model and elapsed time. With Codex, the model
+appears once Codex accepts the review. Piped output uses one line per stage and
+`--json` keeps progress out of the result. Press Ctrl+C to stop waiting and exit
+with code 130. The provider may still process a request it already received.
+
 Place app-specific guidance in `.homeyreview.md` at the root of your app. Both authentication
 modes apply the same ignore rules, file size limits and redaction as for source files.
 The reviewer includes nonblank guidance once and keeps App Store rules in effect.

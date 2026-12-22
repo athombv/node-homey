@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { appendFile, chmod, copyFile, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
+import { text } from 'node:stream/consumers';
 import { describe, it } from 'node:test';
 
 import { copyFixtureApp } from '../app/helpers.mjs';
@@ -58,17 +60,23 @@ async function setupCodexReview(t, config = {}) {
     });
   }
 
-  return { run, transcript, appPath };
+  return { run, transcript, appPath, homeyHome };
 }
 
 // Run the real CLI asynchronously so the local provider can answer its request.
 async function reviewWithProvider(t, args, response) {
   const { appPath, homeyHome } = await setupReview(t);
   const requests = [];
+  let cli;
   const server = createServer(async (req, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
     requests.push({ url: req.url, body: JSON.parse(body) });
+
+    if (typeof response === 'function') {
+      response(cli);
+      return;
+    }
 
     res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify(response));
@@ -91,9 +99,9 @@ async function reviewWithProvider(t, args, response) {
     OPENAI_API_KEY: 'test',
     ANTHROPIC_API_KEY: 'test',
   };
-  const command = ['bin/homey.mjs', 'app', 'review', '--path', appPath, '--json', ...args];
+  const command = ['bin/homey.mjs', 'app', 'review', '--path', appPath, ...args];
   const result = await new Promise((resolve, reject) => {
-    execFile(
+    cli = execFile(
       process.execPath,
       command,
       {
@@ -115,6 +123,13 @@ async function reviewWithProvider(t, args, response) {
   return { ...result, request: requests[0] };
 }
 
+function assertPipedProgress({ stdout, stderr }, model) {
+  assert.doesNotMatch(stdout + stderr, /\r|\[2K/);
+  assert.equal(stdout.match(/Reviewing app with/g)?.length, 1);
+  assert.ok(stdout.includes('Reviewing app with ' + model));
+  assert.match(stdout, /Reviewing app with.*Review completed in \d+s\b.*Review findings/s);
+}
+
 const warning = {
   kind: 'review',
   severity: 'warning',
@@ -125,7 +140,7 @@ const warning = {
 
 describe('homey app review', () => {
   it('reviews a new app with OpenAI and returns a review warning as JSON with exit 0', async (t) => {
-    const result = await reviewWithProvider(t, [], {
+    const result = await reviewWithProvider(t, ['--json'], {
       id: 'resp_test',
       status: 'completed',
       output: [
@@ -140,6 +155,7 @@ describe('homey app review', () => {
     });
 
     assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stderr, /Reviewing app with|Review completed/);
     const { url, body } = result.request;
     assert.equal(url, '/v1/responses');
     assert.equal(body.model, 'gpt-5.4');
@@ -164,7 +180,7 @@ describe('homey app review', () => {
 
   it('passes the selected Anthropic model and update type and exits 1 on rejection', async (t) => {
     const blocker = { ...warning, severity: 'blocker' };
-    const args = ['--model', 'anthropic/claude-sonnet-4-6', '--type', 'update'];
+    const args = ['--model', 'anthropic/claude-sonnet-4-6', '--type', 'update', '--json'];
     const result = await reviewWithProvider(t, args, {
       id: 'msg_test',
       stop_reason: 'tool_use',
@@ -189,6 +205,34 @@ describe('homey app review', () => {
     assert.equal(review.providerSessionId, 'msg_test');
   });
 
+  it('prints the API model and elapsed time before the findings without animating pipes', async (t) => {
+    const args = ['--model', 'anthropic/claude-sonnet-4-6'];
+    const result = await reviewWithProvider(t, args, {
+      id: 'msg_test',
+      stop_reason: 'tool_use',
+      content: [
+        { type: 'tool_use', name: 'submit_review', input: { findings: [], verdict: 'approve' } },
+      ],
+    });
+
+    assert.equal(result.status, 0, result.stderr);
+    assertPipedProgress(result, 'anthropic/claude-sonnet-4-6');
+  });
+
+  it(
+    'cancels a pending API review on SIGINT',
+    { skip: process.platform === 'win32' },
+    async (t) => {
+      const result = await reviewWithProvider(t, [], (cli) => {
+        cli.kill('SIGINT');
+      });
+
+      assert.equal(result.status, 130, result.stderr);
+      assert.match(result.stderr, /Review cancelled/);
+      assert.doesNotMatch(result.stdout, /Review completed|Verdict/);
+    },
+  );
+
   it('reports files and exclusions in verbose dry runs without an API key', async (t) => {
     const { appPath, homeyHome } = await setupReview(t);
     const result = runHomey(['app', 'review', '--path', appPath, '--verbose'], homeyHome, {
@@ -207,6 +251,7 @@ describe('homey app review', () => {
     assert.match(output, /NOT sent: env\.json/);
     assert.doesNotMatch(output, /ignored\.txt/);
     assert.match(output, /HOMEY_AI_REVIEW_DRY_RUN is set/);
+    assert.doesNotMatch(output, /Connecting to Codex|Reviewing app with|Review completed/);
   });
 
   it('reviews via Codex without an OpenAI API key using only the extracted app content', async (t) => {
@@ -214,6 +259,10 @@ describe('homey app review', () => {
     const result = run(['--auth', 'codex', '--json']);
 
     assert.equal(result.status, 0, result.stderr + result.stdout);
+    assert.doesNotMatch(
+      result.stderr,
+      /Connecting to Codex|Connected to Codex|Reviewing app with|Review completed/,
+    );
 
     const review = JSON.parse(result.stdout);
 
@@ -288,6 +337,58 @@ describe('homey app review', () => {
       assert.match(image.url, /^data:image\/[^;]+;base64,/);
     }
   });
+
+  it('shows the resolved Codex model and elapsed time without animating pipes', async (t) => {
+    const { run } = await setupCodexReview(t);
+    const result = run(['--auth', 'codex']);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Connecting to Codex.*Connected to Codex.*Reviewing app with/s);
+    assertPipedProgress(result, 'openai/codex-default');
+  });
+
+  it(
+    'stops Codex and removes its temporary directory on SIGINT',
+    { skip: process.platform === 'win32' },
+    async (t) => {
+      const { transcript, appPath, homeyHome } = await setupCodexReview(t, { holdTurn: true });
+      const args = ['bin/homey.mjs', 'app', 'review', '--path', appPath, '--auth', 'codex'];
+      const cli = spawn(process.execPath, args, {
+        cwd: path.resolve(import.meta.dirname, '../..'),
+        env: {
+          PATH: homeyHome,
+          HOME: homeyHome,
+          HOMEY_HOME: homeyHome,
+          HOMEY_SKIP_STARTUP_NOTIFIERS: '1',
+          NO_UPDATE_NOTIFIER: '1',
+        },
+        timeout: 30000,
+      });
+
+      const exit = once(cli, 'close');
+      const stderr = text(cli.stderr);
+      const lines = createInterface({ input: cli.stdout });
+      for await (const line of lines) {
+        if (line.includes('Reviewing app with openai/codex-default')) cli.kill('SIGINT');
+        assert.doesNotMatch(line, /Review completed|Verdict/);
+      }
+
+      const [status] = await exit;
+      const errorOutput = await stderr;
+      assert.equal(status, 130, errorOutput);
+      assert.match(errorOutput, /Review cancelled/);
+
+      const capture = await readFile(transcript, 'utf8');
+      const startup = JSON.parse(capture.split('\n', 1)[0]);
+      assert.equal(existsSync(startup.cwd), false);
+      assert.throws(
+        () => {
+          process.kill(startup.pid, 0);
+        },
+        { code: 'ESRCH' },
+      );
+    },
+  );
 
   it('omits ignored images from the Codex request and previews only selected image paths', async (t) => {
     const { run, transcript, appPath } = await setupCodexReview(t);
@@ -405,6 +506,7 @@ describe('homey app review', () => {
 
       assert.equal(result.status, 1);
       assert.match(result.stdout + result.stderr, expected);
+      assert.doesNotMatch(result.stdout + result.stderr, /Reviewing app with|Review completed/);
       assert.doesNotMatch(await readFile(transcript, 'utf8'), /turn\/start|class TestApp/);
     }
   });
@@ -419,8 +521,9 @@ describe('homey app review', () => {
       const result = run(['--auth', 'codex', '--json']);
 
       assert.equal(result.status, 1);
-      assert.match(result.stdout + result.stderr, expected);
-      assert.doesNotMatch(result.stdout + result.stderr, /private-output/);
+      assert.equal(result.stdout, '');
+      assert.match(result.stderr, expected);
+      assert.doesNotMatch(result.stderr, /private-output/);
     }
   });
 
@@ -480,6 +583,7 @@ describe('homey app review', () => {
     assert.equal(result.status, 1, output);
     assert.match(output, /selected for OpenAI via Codex/);
     assert.match(output, /HOMEY_AI_REVIEW_DRY_RUN is set/);
+    assert.doesNotMatch(output, /Connecting to Codex|Reviewing app with|Review completed/);
     assert.equal(existsSync(transcript), false);
   });
 
