@@ -216,7 +216,7 @@ test('Slack trims the selected channel and rejects invalid destinations before d
 });
 
 test('only successful npm uploads expose a version for the Slack jobs', () => {
-  const { deployment, announcement, publish } = release.jobs;
+  const { deployment, announcement, publish, availability } = release.jobs;
   const jobs = alphaOnly ? [alpha] : [alpha, publish];
   for (const job of jobs) {
     const uploads = job.steps.filter(({ run }) => {
@@ -230,9 +230,14 @@ test('only successful npm uploads expose a version for the Slack jobs', () => {
     assert.doesNotMatch(JSON.stringify(job), /SLACK_HOMEY_GITHUB_APP/);
   }
 
-  const expectedNeeds = alphaOnly ? 'publish' : ['alpha', 'publish'];
-  assert.deepEqual(deployment.needs, expectedNeeds);
-  assert.deepEqual(announcement.needs, expectedNeeds);
+  if (alphaOnly) {
+    assert.equal(deployment.needs, 'publish');
+    assert.equal(announcement.needs, 'publish');
+  } else {
+    assert.deepEqual(availability.needs, ['alpha', 'publish']);
+    assert.equal(deployment.needs, 'availability');
+    assert.deepEqual(announcement.needs, ['availability', 'publish']);
+  }
   assert.equal(
     deployment.steps[0].env.CHANNEL,
     '${{ vars.SLACK_DEVELOPMENT_NOTIFICATIONS_CHANNEL_ID }}',
@@ -245,16 +250,47 @@ test('only successful npm uploads expose a version for the Slack jobs', () => {
     prepare.env.CHANNEL,
     '${{ vars.SLACK_TESTING_HOMEY_DEVELOPER_PLATFORM_CHANNEL_ID }}',
   );
-  for (const job of [deployment, announcement]) {
-    assert.ok(job.if.includes("needs.publish.outputs.published_version != ''"));
-    if (!alphaOnly) assert.ok(job.if.includes("needs.alpha.outputs.published_version != ''"));
+  if (alphaOnly) {
+    assert.ok(deployment.if.includes("needs.publish.outputs.published_version != ''"));
+    assert.ok(announcement.if.includes("needs.publish.outputs.published_version != ''"));
+    return;
   }
-  if (!alphaOnly) {
-    assert.match(
-      announcement.if,
-      /needs.publish.outputs.announce == 'true' && needs.publish.outputs/,
-    );
-    assert.doesNotMatch(deployment.if, /github.ref/);
+
+  assert.equal(prepare.env.VERSION, '${{ needs.availability.outputs.version }}');
+  assert.match(deployment.if, /needs.availability.result == 'success'/);
+  assert.match(announcement.if, /needs.availability.result == 'success'/);
+  assert.match(
+    announcement.if,
+    /github.ref == 'refs\/heads\/develop' \|\| needs.publish.outputs.announce == 'true'/,
+  );
+});
+
+test('delivery requires a verified download of a newly uploaded package', () => {
+  if (alphaOnly) return;
+  const { publish, availability, report } = release.jobs;
+
+  for (const job of [alpha, publish]) {
+    assert.equal(job.outputs.integrity, '${{ steps.package_status.outputs.integrity }}');
+  }
+  assert.ok(availability.if.includes("needs.publish.outputs.published_version != ''"));
+  assert.ok(availability.if.includes("needs.alpha.outputs.published_version != ''"));
+  assert.deepEqual(availability.permissions, { contents: 'read' });
+  assert.doesNotMatch(JSON.stringify(availability), /npm publish|git push|secrets\./);
+
+  const verify = step(availability.steps, 'node scripts/npm-availability.mjs');
+  assert.equal(verify.env.DIST_TAG, "${{ needs.publish.outputs.dist_tag || 'alpha' }}");
+  assert.equal(
+    verify.env.PACKAGE_INTEGRITY,
+    '${{ needs.alpha.outputs.integrity || needs.publish.outputs.integrity }}',
+  );
+  assert.equal(
+    verify.env.VERSION,
+    '${{ needs.alpha.outputs.published_version || needs.publish.outputs.published_version }}',
+  );
+  assert.equal(availability.outputs.version, '${{ steps.verify.outputs.version }}');
+  assert.equal(report.if, availability.if);
+  for (const job of ['availability', 'deployment', 'announcement', 'dashboard']) {
+    assert.ok(report.needs.includes(job));
   }
 });
 
@@ -300,21 +336,78 @@ test('the dashboard follows npm deployments, including betas, independently of S
   assert.equal(dashboard.if, deployment.if);
   assert.deepEqual(dashboard.needs, deployment.needs);
   assert.equal(dashboard.uses, './.github/workflows/platform-refresh.yml');
-  assert.ok(dashboard.with.version.includes('needs.publish.outputs.published_version'));
-  if (!alphaOnly)
-    assert.ok(dashboard.with.version.includes('needs.alpha.outputs.published_version'));
+  if (alphaOnly) {
+    assert.ok(dashboard.with.version.includes('needs.publish.outputs.published_version'));
+  } else {
+    assert.equal(dashboard.with.version, '${{ needs.availability.outputs.version }}');
+  }
 
   const { dispatch } = workflow('platform-refresh').jobs;
   assert.equal(dispatch.steps.length, 1);
   const [send] = dispatch.steps;
   assert.equal(send.uses, undefined);
-  assert.ok(
-    send.run.includes(
-      'repos/athombv/homey-developer-platform/actions/workflows/dashboard.yml/dispatches',
-    ),
-  );
+  assert.ok(send.run.includes('athombv/homey-developer-platform'));
+  assert.ok(send.run.includes('actions/workflows/dashboard.yml/dispatches'));
   assert.ok(send.run.includes(`published="${name}@$VERSION"`));
   assert.ok(send.run.includes('-f ref=master'));
+});
+
+test('dashboard tracks the dispatched run and propagates its result', (t) => {
+  if (alphaOnly) return;
+  if (!process.env.CI && spawnSync('bash', ['--version']).status !== 0) {
+    t.skip('Requires the workflow runner tool bash');
+    return;
+  }
+  const refresh = workflow('platform-refresh');
+  const { dispatch } = refresh.jobs;
+  assert.equal(dispatch.outputs.run_id, '${{ steps.request.outputs.run_id }}');
+  assert.equal(
+    refresh.on.workflow_call.outputs.run_id.value,
+    '${{ jobs.dispatch.outputs.run_id }}',
+  );
+  assert.ok(dispatch['timeout-minutes'] > 0);
+
+  const cwd = mkdtempSync(join(tmpdir(), 'homey-dashboard-'));
+  t.after(() => {
+    rmSync(cwd, { force: true, recursive: true });
+  });
+
+  // Exercise the actual dispatch script with no credentials or network calls.
+  const script = `
+    gh() {
+      case "$*" in
+        *POST*dashboard.yml/dispatches*"inputs[published]=$EXPECTED"*) echo "$RUN_ID" ;;
+        "api repos/athombv/homey-developer-platform/actions/runs/42 "*)
+          if [[ -f waited ]]; then echo "$RESULT"; else echo pending; fi ;;
+        *) exit 2 ;;
+      esac
+    }
+    sleep() { echo waited > waited; }
+    ${dispatch.steps[0].run}
+  `;
+  function run(version, result, runId = '42') {
+    return spawnSync('bash', ['-c', script], {
+      cwd,
+      env: {
+        VERSION: version,
+        EXPECTED: version ? `${name}@${version}` : '',
+        RUN_ID: runId,
+        RESULT: result,
+        GITHUB_OUTPUT: 'outputs',
+        GITHUB_STEP_SUMMARY: 'summary',
+      },
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+  }
+
+  const success = run('1.2.3-beta.1', 'success');
+  assert.equal(success.status, 0, success.stderr);
+  assert.equal(readFileSync(join(cwd, 'outputs'), 'utf8'), 'run_id=42\n');
+  assert.match(readFileSync(join(cwd, 'summary'), 'utf8'), /actions\/runs\/42/);
+  assert.equal(run('', 'success').status, 0);
+  assert.equal(run('1.2.3', 'failure').status, 1);
+  assert.equal(run('1.2.3', 'success', 'null').status, 1);
 });
 
 test('changelog generation and beta announcements are opt-in and skipped on dry runs', () => {

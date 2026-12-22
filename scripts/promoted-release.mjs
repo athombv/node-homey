@@ -46,7 +46,7 @@ if (import.meta.main) {
     const integrity = packageIntegrity(process.env.PACKAGE_TARBALL);
     const publish = shouldPublishPackage(integrity, version, registry);
     if (!publish) console.log('Identical package already published. Leaving npm tags unchanged.');
-    appendFileSync(process.env.GITHUB_OUTPUT, `publish=${publish}\n`);
+    appendFileSync(process.env.GITHUB_OUTPUT, `publish=${publish}\nintegrity=${integrity}\n`);
   } else {
     throw new Error('Usage: node scripts/promoted-release.mjs check|status');
   }

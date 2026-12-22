@@ -163,17 +163,26 @@ function createFixture(t) {
     versions[version] = { dist: { integrity: packageIntegrity(tarball) } };
   }
 
-  return { git, run, source, tag, version, manifest, publishFixture };
+  return {
+    git,
+    run,
+    source,
+    tag,
+    version,
+    manifest,
+    publishFixture,
+    integrity: packageIntegrity(tarball),
+  };
 }
 
 for (const updateDevelop of [true, false]) {
   test(`alpha commits only metadata and recognizes a completed retry (update develop: ${updateDevelop})`, (t) => {
-    const { git, run, source, tag, version, publishFixture } = createFixture(t);
+    const { git, run, source, tag, version, publishFixture, integrity } = createFixture(t);
     const options = { UPDATE_DEVELOP: String(updateDevelop), PUBLISH_NEEDED: 'true' };
     const selection = run('prepare');
 
     assert.equal(selection, `version=${version}\nalready_published=false`);
-    assert.equal(run('status'), 'publish=true');
+    assert.equal(run('status'), `publish=true\nintegrity=${integrity}`);
     assert.equal(git('rev-parse', 'HEAD'), source);
     assert.equal(git('tag', '--list'), '');
 
@@ -191,14 +200,14 @@ for (const updateDevelop of [true, false]) {
     git('checkout', '--detach', source);
     git('tag', '-d', tag);
     assert.equal(run('prepare', { GITHUB_RUN_ATTEMPT: '2' }), selection);
-    assert.equal(run('status'), 'publish=false');
+    assert.equal(run('status'), `publish=false\nintegrity=${integrity}`);
     assert.equal(run('prepare-git', { ...options, PUBLISH_NEEDED: 'false' }), 'push=false');
     assert.equal(git('rev-parse', 'HEAD'), source);
   });
 }
 
 test('retries can repair a missing tag but a fresh run never claims a published version', (t) => {
-  const { run, version, publishFixture } = createFixture(t);
+  const { run, version, publishFixture, integrity } = createFixture(t);
   const retry = { GITHUB_RUN_ATTEMPT: '2' };
   const exact = { VERSION_ACTION: 'exact', TARGET_VERSION: version };
   const options = { UPDATE_DEVELOP: 'false', PUBLISH_NEEDED: 'false' };
@@ -209,7 +218,7 @@ test('retries can repair a missing tag but a fresh run never claims a published 
     run('prepare', { ...retry, ...exact });
   }, /different source or release request/);
   run('prepare', retry);
-  assert.equal(run('status'), 'publish=false');
+  assert.equal(run('status'), `publish=false\nintegrity=${integrity}`);
   assert.equal(run('prepare-git', options), 'push=true');
 
   const fresh = createFixture(t);

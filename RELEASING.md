@@ -114,15 +114,21 @@ Check the Actions run summary for the selected version, source commit, Git tag,
 npm channel and exact install or launch command. A dry run shows the proposed
 tag and links to the package page. After publication the link opens the exact
 version. Beta preparation identifies the next promotion step. Stable
-preparation links directly to the draft GitHub Release and promotion PR.
+preparation links to GitHub Releases and the promotion PR.
 
-The same release checks run in all three Homey repositories. When changing
-shared behavior, update the matching `release-contract.test.mjs` tests in
-Homey CLI, Homey API and Homey MCP together.
+After a new upload, **Verify the npm tag and download** waits up to ten minutes
+for the selected npm tag to point to the uploaded version. It checks the registry
+metadata, downloads the tarball and compares its SHA-512 digest with the file
+that was uploaded. Only then do the Slack jobs and dashboard refresh start.
+**Summarize release delivery** records the upload, verification time, notifications
+and dashboard result, including skipped or failed jobs.
+
+Keep the matching `release-contract.test.mjs` tests in Homey CLI and Homey API
+aligned. Homey MCP shares the alpha checks and has its own delivery workflow.
 
 ## Developer Platform dashboard
 
-Each successful npm upload requests an update in the Homey Developer Platform
+Each verified npm upload requests an update in the Homey Developer Platform
 repository. It reads current registry tags and maintains the Slack topic and
 one pinned message. A skipped upload or dry run sends no request. Dashboard
 delivery runs independently of the release announcement.
@@ -130,12 +136,12 @@ delivery runs independently of the release announcement.
 To refresh without publishing or posting a release, run **💬 Slack - Refresh
 Developer Platform Dashboard** on `develop`. This dispatches the central
 workflow on `master`. The dispatch job uses the existing organization bot
-credential and does not check out code. If dispatch succeeds but the dashboard
-is stale, check the central workflow run.
+credential and does not check out code. It links to the exact dashboard run in
+the Actions summary and waits up to 30 minutes for that run to succeed.
 
 ## Slack notifications
 
-Each successful new npm upload sends a one-line deployment notice to
+Each verified new npm upload sends a one-line deployment notice to
 `#development-notifications`. Dry runs, branch builds and retries that skip
 the upload send nothing. The deployment notice and testing announcement
 run independently. Retry only the failed notification job after checking
@@ -196,10 +202,18 @@ All public channels compare the packed tarball's SHA-512 integrity with npm. Rer
 a publish skips an identical package and leaves the npm tags untouched. Conflicting
 contents and registry errors stop the workflow. Allow time for npm to process an upload.
 
-For alpha, **Re-run all jobs** on the original run to reuse the version and source commit.
-If publication succeeded and tagging failed, this can repair the tag. A missing selection
-cache stops retries. If necessary, inspect npm and Git before recovering a missing tag
-manually. A fresh alpha run never claims a previously published version.
+If the upload succeeded and only verification or delivery failed, open the original
+run and retry the failed job. Retrying verification also runs its dependent jobs.
+This leaves the upload untouched. For a timeout, first confirm that the npm tag
+has caught up. For a digest mismatch, investigate the package before retrying.
+Check Slack for duplicate messages before retrying a notification. To retry just
+the dashboard, use the manual dashboard refresh above.
+
+For an interrupted alpha publication, **Re-run all jobs** on the original run to
+reuse the version and source commit. If publication succeeded and tagging failed,
+this can repair the tag. A missing selection cache stops retries. If necessary,
+inspect npm and Git before recovering a missing tag manually. A fresh alpha run
+never claims a previously published version.
 
 For beta and stable, the workflow pushes `chore(release): vVERSION` and its annotated
 `vVERSION` tag together. Stable also creates `release/vVERSION` in the same push. If
