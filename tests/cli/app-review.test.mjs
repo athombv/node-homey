@@ -289,6 +289,45 @@ describe('homey app review', () => {
     }
   });
 
+  it('omits ignored images from the Codex request and previews only selected image paths', async (t) => {
+    const { run, transcript, appPath } = await setupCodexReview(t);
+    await appendFile(path.join(appPath, '.gitignore'), '\n/assets/images/large.png\n');
+    const dryRun = run(['--auth', 'codex'], { HOMEY_AI_REVIEW_DRY_RUN: '1' });
+    assert.equal(dryRun.status, 1);
+    assert.equal(existsSync(transcript), false);
+
+    const result = run(['--auth', 'codex', '--verbose']);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    for (const output of [dryRun.stdout, result.stdout]) {
+      assert.match(output, /1 image selected for review/);
+      assert.ok(output.includes('assets/images/small.png'));
+      assert.ok(!output.includes('assets/images/large.png'));
+    }
+
+    const capture = await readFile(transcript, 'utf8');
+    const turn = JSON.parse(capture.trim().split('\n').at(-1));
+    const images = turn.params.input.filter((block) => {
+      return block.type === 'image';
+    });
+    // Two bundled references and only the selected app image.
+    assert.equal(images.length, 3);
+    const selected = await readFile(path.join(appPath, 'assets/images/small.png'), 'base64');
+    const ignored = await readFile(path.join(appPath, 'assets/images/large.png'), 'base64');
+    assert.equal(images.at(-1).url, `data:image/png;base64,${selected}`);
+    assert.ok(!capture.includes(ignored));
+  });
+
+  it('does not report or submit whitespace-only local instructions', async (t) => {
+    const { run, transcript, appPath } = await setupCodexReview(t);
+    await writeFile(path.join(appPath, '.homeyreview.md'), ' \t\n ');
+    const result = run(['--auth', 'codex', '--verbose']);
+
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.doesNotMatch(result.stdout, /app-specific instructions loaded/);
+    const capture = await readFile(transcript, 'utf8');
+    assert.doesNotMatch(capture, /## Local app review instructions/);
+  });
+
   it('uses the redacted local instructions once and reports the redaction', async (t) => {
     const { run, transcript, appPath } = await setupCodexReview(t);
     const syntheticKey = 'sk-proj-AbCdEf0123456789AbCdEf0123456789';
@@ -403,7 +442,7 @@ describe('homey app review', () => {
     assert.doesNotMatch(output, /private-output|login/i);
   });
 
-  it('forwards proxy settings to Codex without passing provider overrides', async (t) => {
+  it('forwards proxy settings and resolves CA paths before starting Codex in a temporary directory', async (t) => {
     const proxies = {
       HTTP_PROXY: 'http://localhost:8001',
       HTTPS_PROXY: 'http://localhost:8002',
@@ -415,13 +454,21 @@ describe('homey app review', () => {
       proxies.no_proxy = '127.0.0.1';
     }
 
-    const { run, transcript } = await setupCodexReview(t, { proxies });
-    const result = run(['--auth', 'codex', '--json'], proxies);
+    const root = path.resolve(import.meta.dirname, '../..');
+    const caPath = path.join('certs', 'company root.pem');
+    const settings = {
+      ...proxies,
+      CODEX_CA_CERTIFICATE: caPath,
+      SSL_CERT_FILE: path.join(root, 'ssl.pem'),
+    };
+    const expectedEnv = { ...settings, CODEX_CA_CERTIFICATE: path.resolve(root, caPath) };
+    const { run, transcript } = await setupCodexReview(t, { expectedEnv });
+    const result = run(['--auth', 'codex', '--json'], settings);
 
     assert.equal(result.status, 0, result.stderr + result.stdout);
     const capture = await readFile(transcript, 'utf8');
     const startup = JSON.parse(capture.split('\n', 1)[0]);
-    assert.equal(startup.proxiesMatch, true);
+    assert.equal(startup.environmentMatches, true);
     assert.deepEqual(startup.providerOverrides, []);
   });
 

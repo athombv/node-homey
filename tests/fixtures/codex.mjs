@@ -13,7 +13,7 @@ const apiKeys = ['OPENAI_API_KEY', 'CODEX_API_KEY', 'ANTHROPIC_API_KEY'].filter(
 const providerOverrides = ['OPENAI_BASE_URL', 'ANTHROPIC_BASE_URL'].filter((key) => {
   return process.env[key] !== undefined;
 });
-const proxiesMatch = Object.entries(config.proxies ?? {}).every(([key, value]) => {
+const environmentMatches = Object.entries(config.expectedEnv ?? {}).every(([key, value]) => {
   return process.env[key] === value;
 });
 
@@ -21,7 +21,7 @@ record({
   args: process.argv.slice(2),
   apiKeys,
   cwd: process.cwd(),
-  proxiesMatch,
+  environmentMatches,
   providerOverrides,
 });
 

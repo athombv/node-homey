@@ -109,11 +109,8 @@ export const handler = async (yargs) => {
       );
     }
 
-    const images = collectImages(appPath, manifest);
-
     if (!yargs.json) {
       Log.info(`→ Reviewing ${manifest.id}@${manifest.version} (${yargs.type}) with ${modelLabel}`);
-      Log.info(`→ ${images.length} images selected for review`);
       Log.info('→ Overlap with existing App Store apps is only checked in the official review');
     }
 
@@ -123,7 +120,8 @@ export const handler = async (yargs) => {
       manifest,
       brandColor: manifest.brandColor,
       submissionType: yargs.type,
-      images,
+      images: collectImages(appPath, manifest),
+      useLocalReviewImages: true,
       useLocalReviewInstructions: true,
       onExtracted: (extraction) => {
         reportExtraction(extraction, { destination, quiet: yargs.json, verbose: yargs.verbose });
@@ -213,14 +211,21 @@ async function validateForPublish(appPath, { quiet }) {
  * provider is about to receive.
  */
 function reportExtraction(
-  { files, excluded, redactions, totalSize },
+  { files, excluded, redactions, totalSize, imagePaths, hasLocalReviewInstructions },
   { destination, quiet, verbose },
 ) {
   if (quiet) return;
 
   const action = process.env.HOMEY_AI_REVIEW_DRY_RUN ? 'selected for' : 'will be sent to';
 
-  if (files.includes('.homeyreview.md')) {
+  Log.info(
+    `→ ${imagePaths.length} ${imagePaths.length === 1 ? 'image' : 'images'} selected for review`,
+  );
+  if (verbose || process.env.HOMEY_AI_REVIEW_DRY_RUN) {
+    for (const imagePath of imagePaths) Log(colors.grey(`    ${imagePath}`));
+  }
+
+  if (hasLocalReviewInstructions) {
     Log.info('→ Local app-specific instructions loaded from .homeyreview.md');
   }
 
@@ -255,8 +260,9 @@ function collectImages(appPath, manifest) {
   const images = [];
   const add = (label, rel) => {
     if (!rel) return;
-    const abs = path.resolve(appPath, rel.replace(/^\/+/, ''));
-    if (fs.existsSync(abs)) images.push({ label, source: abs });
+
+    const source = path.resolve(appPath, rel.replace(/^\/+/, ''));
+    images.push({ label, source });
   };
 
   const mImages = manifest.images || {};

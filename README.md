@@ -47,10 +47,16 @@ Use `--model openai/<model>` to select another model available to your account.
 
 Place app-specific guidance in `.homeyreview.md` at the root of your app. Both authentication
 modes apply the same ignore rules, file size limits and redaction as for source files.
-The reviewer includes this guidance once and keeps App Store rules in effect.
+The reviewer includes nonblank guidance once and keeps App Store rules in effect.
+
+The reviewer also applies `.gitignore` and `.homeyignore` to app images. Use `--verbose`
+or a dry run to see which app images were selected. Required assets still need to pass
+publish validation.
 
 Codex mode requires an isolated, temporary thread with no tools or workspace access.
 If sign-in or isolation fails, the review stops without falling back to an API key.
+Homey forwards proxy settings and the certificate bundle paths in `CODEX_CA_CERTIFICATE`
+and `SSL_CERT_FILE` to Codex. Relative paths resolve from the directory where you run Homey.
 
 To inspect the file list and exclusions before submitting anything, run
 `HOMEY_AI_REVIEW_DRY_RUN=1 homey app review --auth codex --verbose`. This intentionally
