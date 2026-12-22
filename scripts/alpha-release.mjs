@@ -279,7 +279,7 @@ async function main() {
       throw new Error(`v${version} already exists in Git.`);
     }
 
-    appendFileSync(process.env.GITHUB_OUTPUT, `publish=${publish}\n`);
+    appendFileSync(process.env.GITHUB_OUTPUT, `publish=${publish}\nintegrity=${integrity}\n`);
     return;
   }
 
