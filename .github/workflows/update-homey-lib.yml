@@ -1,58 +1,46 @@
-name: Maintenance - Update homey-lib
-
-# About this workflow:
-# This workflow is triggered by a 'repository_dispatch' event, this event can be triggered using an API call or using
-# another GitHub Action workflow (see ./workflows/trigger-repository-dispatch-event.yml).
-
-# GitHub repo configuration:
-# 1. Go to Manage access and add 'Github Actions' team with role: admin.
-
-# Note: make sure to specify the 'types' property of the 'repository_dispatch' event to make sure this workflow is only
-# triggered by the expected 'repository_dispatch' event.
+name: 🔧 Maintenance - Update Homey Lib
 
 on:
   repository_dispatch:
-    types: 'update-homey-lib' # Specify the event_type to listen to
+    types: 'update-homey-lib'
+
+permissions:
+  contents: read
 
 jobs:
   receive-repository-dispatch-event:
     runs-on: ubuntu-latest
     name: Create PR for homey-lib update
     steps:
-      # Checks out the current repository.
-      - name: Checkout git repository
-        uses: actions/checkout@v2
+      - uses: actions/checkout@v7
         with:
-          # The token below is only necessary if you want to push the version bump to a protected branch
-          token: ${{ secrets.HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN }}
+          persist-credentials: false
 
-      # Set git config to reflect Homey Github Actions Bot user
-      - name: Set up HomeyGithubActionsBot git user
-        run: |
-          git config --local user.email "sysadmin+githubactions@athom.com"
-          git config --local user.name "Homey Github Actions Bot"
-
-      # Configures a Node.js environment.
-      - name: Set up node environment
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: '.nvmrc'
-          # Needed for publishing to npm
-          registry-url: 'https://registry.npmjs.org'
 
       - name: Bump homey-lib to latest
         run: |
-          npm ci
-          npm install homey-lib@latest
+          npm ci --ignore-scripts --audit=false
+          npm install homey-lib@latest --ignore-scripts --audit=false
 
+      # The PR branch suffix uses the commit hash at the start of the action.
       - name: Commit homey-lib version bump
         run: |
-          git add .
-          git commit -m "chore: update homey-lib"
+          if ! git diff --quiet -- package.json package-lock.json; then
+            git config --local user.email "sysadmin+githubactions@athom.com"
+            git config --local user.name "Homey Github Actions Bot"
+            git commit --only -m "chore: update homey-lib" -- package.json package-lock.json
+          fi
 
       - name: Create pull request
-        uses: peter-evans/create-pull-request@v3
+        uses: peter-evans/create-pull-request@v8
         with:
+          token: ${{ secrets.HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN }}
+          add-paths: |
+            package.json
+            package-lock.json
           title: 'chore: update homey-lib'
           body: 'Update homey-lib to the latest published version on NPM. This PR was automatically created by a homey-lib deployment.'
           reviewers: 'jeroenwienk'

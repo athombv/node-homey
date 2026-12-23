@@ -1,0 +1,24 @@
+name: Validate and pack the CLI
+description: Run the release checks and pack one tarball for validation and publication.
+outputs:
+  path:
+    description: Absolute path to the verified tarball
+    value: ${{ steps.pack.outputs.path }}
+runs:
+  using: composite
+  steps:
+    - name: Validate release
+      shell: bash
+      run: |
+        npm run prettier:check
+        npm run lint
+        npm run test:coverage
+        npm run build --if-present
+        git diff --exit-code HEAD -- . ':(exclude)package.json' ':(exclude)package-lock.json'
+    - name: Pack CLI
+      id: pack
+      shell: bash
+      run: |
+        jq --exit-status '.name == "homey" and (.files | type == "array" and length > 0)' package.json
+        FILENAME="$(npm pack --silent --ignore-scripts --pack-destination "$RUNNER_TEMP")"
+        echo "path=$RUNNER_TEMP/$FILENAME" >> "$GITHUB_OUTPUT"

@@ -1,4 +1,4 @@
-name: Release - Promote to Production
+name: 📦 Release - Promote to Production
 
 on:
   workflow_dispatch:
@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   promote:
+    if: github.event_name != 'release' || !github.event.release.prerelease
     name: Promote master to production
     runs-on: ubuntu-latest
     env:
@@ -26,7 +27,7 @@ jobs:
 
     steps:
       - name: Checkout master
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           ref: master

@@ -1,274 +1,424 @@
-name: Release - Publish to npm
+name: 📦 Release - Create Version
 
 on:
   workflow_dispatch:
+    inputs:
+      channel:
+        description: Release channel
+        type: choice
+        required: true
+        default: alpha
+        options:
+          - alpha
+          - beta
+          - stable
+      version:
+        description: Version selection
+        type: choice
+        required: true
+        default: auto
+        options:
+          - auto
+          - patch
+          - minor
+          - major
+          - exact
+      target_version:
+        description: Exact target only (X.Y.Z, X.Y.Z-alpha.N or X.Y.Z-beta.N)
+        type: string
+        required: false
+      generate_changelog:
+        description: Generate a developer changelog with AI for the beta or stable draft
+        type: boolean
+        default: false
+      announce_beta:
+        description: Announce this beta in Slack (publish the reviewed prerelease before testing)
+        type: boolean
+        default: false
+      dry_run:
+        description: Validate and pack without publishing or changing Git
+        type: boolean
+        default: true
   push:
     branches:
       - testing
       - production
 
 permissions:
-  id-token: write
   contents: read
+  pull-requests: read
+
+concurrency:
+  group: npm-publish-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  publish:
-    name: Publish
+  source:
+    name: Require a release from develop
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout git repository
-        uses: actions/checkout@v4
+      - name: Check release source
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          ANNOUNCE_BETA: ${{ inputs.announce_beta }}
+          GENERATE_CHANGELOG: ${{ inputs.generate_changelog }}
+        run: |
+          if [[ "$ANNOUNCE_BETA" == true && "$CHANNEL" != beta ]]; then
+            echo "::error::Select beta to request a beta announcement."
+            exit 1
+          fi
+          if [[ "$GENERATE_CHANGELOG" == true && "$CHANNEL" == alpha ]]; then
+            echo "::error::Alpha releases have no changelog. Select beta or stable."
+            exit 1
+          fi
+          if [ "$GITHUB_REF" != "refs/heads/develop" ]; then
+            echo "::error::Select develop to create a release. For other branches run 🛠️ Development - Build Branch."
+            exit 1
+          fi
+
+  version:
+    needs: source
+    if: inputs.channel == 'beta' || inputs.channel == 'stable'
+    uses: ./.github/workflows/npm-version.yml
+    with:
+      channel: ${{ inputs.channel }}
+      version: ${{ inputs.version }}
+      target_version: ${{ inputs.target_version }}
+      announce_beta: ${{ inputs.announce_beta }}
+      dry_run: ${{ inputs.dry_run }}
+    secrets:
+      HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN: ${{ secrets.HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN }}
+
+  changelog:
+    needs: version
+    if: inputs.generate_changelog && !inputs.dry_run
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+      issues: write
+      # gh-aw v1.4.8 requests OIDC for activation and conclusion only.
+      id-token: write
+    uses: ./.github/workflows/generate-changelog.lock.yml
+    with:
+      release-tag: ${{ needs.version.outputs.tag }}
+      draft-id: ${{ needs.version.outputs.draft_id }}
+      body-hash: ${{ needs.version.outputs.body_hash }}
+      dry-run: false
+    secrets:
+      COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+
+  alpha:
+    needs: source
+    name: Alpha from develop
+    if: inputs.channel == 'alpha'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: write
+    outputs:
+      integrity: ${{ steps.package_status.outputs.integrity }}
+      published_version: ${{ steps.upload.outcome == 'success' && steps.release.outputs.version || '' }}
+    steps:
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-
-      # Setup
-      - name: Set up node
-        uses: actions/setup-node@v4
+          persist-credentials: ${{ !inputs.dry_run }}
+      - uses: actions/setup-node@v7
         with:
           node-version-file: '.nvmrc'
-          registry-url: 'https://npm.pkg.github.com'
+          registry-url: 'https://registry.npmjs.org'
+      - run: npm ci --ignore-scripts --audit=false
 
-      # Sets package.json name and version as step outputs.
-      - name: Get Package Info
-        id: package
+      - name: Restore version for a retry
+        if: github.run_attempt != 1
+        uses: actions/cache/restore@v5
+        with:
+          key: alpha-version-${{ github.run_id }}
+          path: release/alpha-version.json
+          fail-on-cache-miss: true
+      - name: Prepare alpha version
+        id: release
+        env:
+          VERSION_ACTION: ${{ inputs.version }}
+          TARGET_VERSION: ${{ inputs.target_version }}
+        run: node scripts/alpha-release.mjs prepare
+      - name: Save version for retries
+        if: github.run_attempt == 1
+        uses: actions/cache/save@v5
+        with:
+          key: alpha-version-${{ github.run_id }}
+          path: release/alpha-version.json
+
+      - name: Validate release
+        id: tarball
+        uses: ./.github/actions/validate-release
+      - name: Check published package contents
+        id: package_status
+        env:
+          PACKAGE_TARBALL: ${{ steps.tarball.outputs.path }}
+        run: node scripts/alpha-release.mjs status
+      - name: Validate publication
+        if: steps.package_status.outputs.publish == 'true'
+        env:
+          PACKAGE_TARBALL: ${{ steps.tarball.outputs.path }}
+        run: npm publish "$PACKAGE_TARBALL" --dry-run --tag alpha --registry https://registry.npmjs.org
+
+      - name: Prepare isolated alpha commit and tag
+        if: ${{ !inputs.dry_run && steps.release.outputs.already_published == 'false' }}
+        id: git_release
+        env:
+          UPDATE_DEVELOP: 'false'
+          PUBLISH_NEEDED: ${{ steps.package_status.outputs.publish }}
         run: |
-          NAME="$(node -p "require('./package.json').name")"
-          VERSION="$(node -p "require('./package.json').version")"
+          git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          node scripts/alpha-release.mjs prepare-git
+      - name: Publish alpha package
+        if: ${{ !inputs.dry_run && steps.package_status.outputs.publish == 'true' }}
+        id: upload
+        env:
+          PACKAGE_TARBALL: ${{ steps.tarball.outputs.path }}
+        run: npm publish "$PACKAGE_TARBALL" --tag alpha --registry https://registry.npmjs.org
+      - name: Push alpha tag
+        if: steps.git_release.outputs.push == 'true'
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: git push origin "refs/tags/v$VERSION"
 
-          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+      - name: Summarize alpha release
+        env:
+          DIST_TAG: alpha
+          DRY_RUN: ${{ inputs.dry_run }}
+          PUBLISH_NEEDED: ${{ steps.package_status.outputs.publish }}
+          GIT_RELEASE: ${{ steps.git_release.outcome == 'success' }}
+        run: node scripts/release-summary.mjs
+
+  eligibility:
+    name: Verify promoted contents
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      dist_tag: ${{ steps.package.outputs.dist_tag }}
+      version: ${{ steps.package.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+      - name: Require a matching tag and version
+        id: package
+        run: node scripts/promoted-release.mjs check
+
+  publish:
+    name: Publish to npm
+    needs: eligibility
+    if: needs.eligibility.outputs.dist_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      DIST_TAG: ${{ needs.eligibility.outputs.dist_tag }}
+      VERSION: ${{ needs.eligibility.outputs.version }}
+    outputs:
+      announce: ${{ steps.notes.outputs.announce }}
+      dist_tag: ${{ needs.eligibility.outputs.dist_tag }}
+      integrity: ${{ steps.package_status.outputs.integrity }}
+      published_version: ${{ steps.upload.outcome == 'success' && needs.eligibility.outputs.version || '' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - name: Check release notes for stable and selected beta releases
+        id: notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/slack/announcement.mjs promotion
+
+      - run: npm ci --ignore-scripts --audit=false
+      - name: Validate release
+        id: tarball
+        uses: ./.github/actions/validate-release
+      - name: Check published package contents
+        id: package_status
+        env:
+          PACKAGE_TARBALL: ${{ steps.tarball.outputs.path }}
+        run: |
+          git diff --exit-code HEAD
+          node scripts/promoted-release.mjs status
+
+      - name: Publish package
+        if: steps.package_status.outputs.publish == 'true'
+        id: upload
+        env:
+          PACKAGE_TARBALL: ${{ steps.tarball.outputs.path }}
+        run: npm publish "$PACKAGE_TARBALL" --tag "$DIST_TAG" --registry https://registry.npmjs.org
+
+      - name: Summarize publication
+        env:
+          PUBLISH_NEEDED: ${{ steps.package_status.outputs.publish }}
+        run: node scripts/release-summary.mjs
+
+  availability:
+    name: Verify the npm tag and download
+    needs: [alpha, publish]
+    if: ${{ !cancelled() && (needs.alpha.outputs.published_version != '' || needs.publish.outputs.published_version != '') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.verify.outputs.version }}
+      seconds: ${{ steps.verify.outputs.seconds }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Confirm consumers can download the uploaded package
+        id: verify
+        env:
+          VERSION: ${{ needs.alpha.outputs.published_version || needs.publish.outputs.published_version }}
+          DIST_TAG: ${{ needs.publish.outputs.dist_tag || 'alpha' }}
+          PACKAGE_INTEGRITY: ${{ needs.alpha.outputs.integrity || needs.publish.outputs.integrity }}
+        run: |
+          node scripts/npm-availability.mjs
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Verify package configuration
-        run: |
-          if ! jq --exit-status '.files | type == "array" and length > 0' package.json >/dev/null; then
-            echo "Missing 'files' array in package.json."
-            exit 1
-          fi
-
-      - name: Verify published GitHub Release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/production'
+  deployment:
+    name: Report npm deployment
+    needs: availability
+    if: ${{ !cancelled() && needs.availability.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Normalize deployment channel
+        id: destination
         env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: v${{ steps.package.outputs.version }}
+          CHANNEL: ${{ vars.SLACK_DEVELOPMENT_NOTIFICATIONS_CHANNEL_ID }}
         run: |
-          set -euo pipefail
-
-          RELEASE_JSON="$(gh release view "$RELEASE_TAG" --json isDraft,isPrerelease,publishedAt,tagName 2>/dev/null)" || {
-            echo "::error::A published GitHub Release for $RELEASE_TAG is required before publishing to npm."
-            exit 1
-          }
-
-          IS_DRAFT="$(jq -r '.isDraft' <<< "$RELEASE_JSON")"
-          IS_PRERELEASE="$(jq -r '.isPrerelease' <<< "$RELEASE_JSON")"
-          PUBLISHED_AT="$(jq -r '.publishedAt // empty' <<< "$RELEASE_JSON")"
-          RELEASE_TAG_NAME="$(jq -r '.tagName' <<< "$RELEASE_JSON")"
-
-          if [ "$IS_DRAFT" = "true" ] || [ "$IS_PRERELEASE" = "true" ] || [ -z "$PUBLISHED_AT" ]; then
-            echo "::error::$RELEASE_TAG must be a published stable GitHub Release."
-            exit 1
-          fi
-
-          if [ "$RELEASE_TAG_NAME" != "$RELEASE_TAG" ]; then
-            echo "::error::Expected release tag $RELEASE_TAG, but found $RELEASE_TAG_NAME."
-            exit 1
-          fi
-
-          if ! git rev-parse --verify "$RELEASE_TAG^{commit}" >/dev/null 2>&1; then
-            echo "::error::Git tag $RELEASE_TAG does not exist."
-            exit 1
-          fi
-
-          TAG_VERSION="$(git show "$RELEASE_TAG:package.json" | node -e "let json = ''; process.stdin.on('data', chunk => { json += chunk; }); process.stdin.on('end', () => { process.stdout.write(JSON.parse(json).version); });")"
-
-          if [ "$TAG_VERSION" != "${RELEASE_TAG#v}" ]; then
-            echo "::error::Git tag $RELEASE_TAG contains package version $TAG_VERSION."
-            exit 1
-          fi
-
-          if ! git diff --quiet "$RELEASE_TAG^{tree}" "$GITHUB_SHA^{tree}"; then
-            echo "::error::Production contents do not match the tagged $RELEASE_TAG release contents."
-            exit 1
-          fi
-
-      - name: Install dependencies
-        run: npm ci --ignore-scripts --audit=false
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN }}
-
-      - name: Build
-        run: |
-          if jq --exit-status '.scripts | has("build")' package.json; then
-            echo "'npm run build' does exist. Building..."
-            npm run build
-          else
-            echo "'npm run build' does not exist. Skipping build..."
-          fi
-
-      - name: Configure NPM for publish
-        run: |
-          cat <<EOF > "$NPM_CONFIG_USERCONFIG"
-          registry=https://registry.npmjs.org/
-          EOF
-
-      - name: Publish dry run
-        if: github.event_name == 'workflow_dispatch'
-        run: npm publish --dry-run --tag beta --registry https://registry.npmjs.org
-
-      - name: Check stable package status
-        if: github.event_name == 'push' && github.ref == 'refs/heads/production'
-        id: stable_package
-        env:
-          PACKAGE_NAME: ${{ steps.package.outputs.name }}
-          PACKAGE_VERSION: ${{ steps.package.outputs.version }}
-        run: |
-          set -euo pipefail
-
-          PUBLISHED_GIT_HEAD="$(npm view "$PACKAGE_NAME@$PACKAGE_VERSION" gitHead --registry https://registry.npmjs.org 2>/dev/null || true)"
-
-          if [ -z "$PUBLISHED_GIT_HEAD" ]; then
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if [ "$PUBLISHED_GIT_HEAD" != "$GITHUB_SHA" ]; then
-            echo "::error::$PACKAGE_NAME@$PACKAGE_VERSION already exists on npm from commit $PUBLISHED_GIT_HEAD."
-            exit 1
-          fi
-
-          echo "publish=false" >> "$GITHUB_OUTPUT"
-
-      - name: Prepare Slack release notification
-        if: github.event_name == 'push' && github.ref == 'refs/heads/production' && steps.stable_package.outputs.publish == 'true'
-        id: slack_release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PACKAGE_NAME: ${{ steps.package.outputs.name }}
-          PACKAGE_VERSION: ${{ steps.package.outputs.version }}
-          SLACK_CHANNEL_ID: ${{ vars.SLACK_DEVELOPMENT_NOTIFICATIONS_CHANNEL_ID }}
-          RELEASE_TAG: v${{ steps.package.outputs.version }}
-          REPOSITORY: ${{ github.repository }}
-          REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
-          SLACK_TOKEN: ${{ secrets.SLACK_HOMEY_GITHUB_APP }}
-        run: |
-          set -euo pipefail
-
-          if [ -z "$SLACK_TOKEN" ]; then
-            echo "::error::SLACK_HOMEY_GITHUB_APP is not available to this repository."
-            exit 1
-          fi
-
-          SLACK_CHANNEL_ID="$(printf '%s' "$SLACK_CHANNEL_ID" | xargs)"
-          if [ -z "$SLACK_CHANNEL_ID" ]; then
-            echo "::error::SLACK_DEVELOPMENT_NOTIFICATIONS_CHANNEL_ID is not available to this repository."
-            exit 1
-          fi
-
-          RELEASE_JSON_PATH="$RUNNER_TEMP/github-release.json"
-          SLACK_PAYLOAD_PATH="$RUNNER_TEMP/slack-release-notification.json"
-          gh release view "$RELEASE_TAG" --json author,body,url > "$RELEASE_JSON_PATH"
-
-          export RELEASE_JSON_PATH SLACK_CHANNEL_ID SLACK_PAYLOAD_PATH
-          node --input-type=module <<'NODE'
-          import { readFileSync, writeFileSync } from 'node:fs';
-
-          function truncateMarkdown(markdown, releaseUrl) {
-            const maxMarkdownLength = 11_500;
-            if (markdown.length <= maxMarkdownLength) {
-              return markdown;
-            }
-
-            const suffix = `\n\n_[Changelog truncated. View the complete release notes](${releaseUrl})._`;
-            const maxContentLength = maxMarkdownLength - suffix.length;
-            let splitAt = markdown.lastIndexOf('\n', maxContentLength);
-            if (splitAt < maxContentLength / 2) {
-              splitAt = maxContentLength;
-            }
-
-            return `${markdown.slice(0, splitAt).trimEnd()}${suffix}`;
-          }
-
-          const release = JSON.parse(readFileSync(process.env.RELEASE_JSON_PATH, 'utf8'));
-          const packageVersion = process.env.PACKAGE_VERSION;
-          const packageName = process.env.PACKAGE_NAME;
-          const npmUrl = `https://www.npmjs.com/package/${packageName}/v/${packageVersion}`;
-          const releaseAuthor = release.author?.login || process.env.GITHUB_ACTOR;
-          const releaseAuthorUrl = `https://github.com/${releaseAuthor}`;
-          const repository = process.env.REPOSITORY;
-          const repositoryUrl = process.env.REPOSITORY_URL;
-          const githubNotes = release.body?.trim() || 'No release notes were provided.';
-          const slackNotes = githubNotes.replace(/^\*\*Full Changelog\*\*:/m, '**Full diff**:');
-          const notes = truncateMarkdown(slackNotes, release.url);
-
-          const payload = {
-            channel: process.env.SLACK_CHANNEL_ID,
-            text: `${repository}: ${packageName}@${packageVersion} was published to npm. ${release.url}`,
-            blocks: [
-              {
-                type: 'header',
-                text: {
-                  type: 'plain_text',
-                  text: `🚀 Homey CLI v${packageVersion} released`,
-                  emoji: true,
-                },
-              },
-              {
-                type: 'context',
-                elements: [
-                  {
-                    type: 'mrkdwn',
-                    text: `<${repositoryUrl}|${repository}>  •  <${npmUrl}|${packageName}@${packageVersion}>  •  Published by <${releaseAuthorUrl}|@${releaseAuthor}>`,
-                  },
-                ],
-              },
-              { type: 'divider' },
-              {
-                type: 'markdown',
-                text: notes,
-              },
-              { type: 'divider' },
-              {
-                type: 'section',
-                text: {
-                  type: 'mrkdwn',
-                  text: `*Install*\n\`\`\`npm install --global ${packageName}@${packageVersion}\`\`\``,
-                },
-              },
-              {
-                type: 'actions',
-                elements: [
-                  {
-                    type: 'button',
-                    text: { type: 'plain_text', text: 'GitHub Release' },
-                    url: release.url,
-                  },
-                  {
-                    type: 'button',
-                    text: { type: 'plain_text', text: 'View on npm' },
-                    url: npmUrl,
-                  },
-                ],
-              },
-            ],
-          };
-
-          writeFileSync(process.env.SLACK_PAYLOAD_PATH, JSON.stringify(payload));
-          NODE
-
-          echo "payload_path=$SLACK_PAYLOAD_PATH" >> "$GITHUB_OUTPUT"
-
-      - name: Publish stable package
-        if: github.event_name == 'push' && github.ref == 'refs/heads/production' && steps.stable_package.outputs.publish == 'true'
-        run: npm publish --registry https://registry.npmjs.org
-
-      - name: Notify Slack of stable release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/production' && steps.stable_package.outputs.publish == 'true'
+          [[ "$CHANNEL" =~ ^[[:space:]]*([CG][A-Z0-9]+)[[:space:]]*$ ]] || exit 1
+          echo "channel=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+      - name: Send compact deployment notice
         uses: slackapi/slack-github-action@v4.0.0
         with:
           errors: true
           method: chat.postMessage
           token: ${{ secrets.SLACK_HOMEY_GITHUB_APP }}
-          payload-file-path: ${{ steps.slack_release.outputs.payload_path }}
+          payload: |
+            channel: "${{ steps.destination.outputs.channel }}"
+            text: "✅ <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|homey@${{ needs.availability.outputs.version }}> published to npm"
+            unfurl_links: false
+            unfurl_media: false
 
-      - name: Publish (beta)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/testing'
-        run: npm publish --tag beta --registry https://registry.npmjs.org
+  announcement:
+    name: Announce npm release
+    needs: [availability, publish]
+    if: >-
+      ${{ !cancelled() && needs.availability.result == 'success' &&
+      (github.ref == 'refs/heads/develop' || needs.publish.outputs.announce == 'true') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Prepare Slack release notification
+        env:
+          CHANNEL: ${{ vars.SLACK_TESTING_HOMEY_DEVELOPER_PLATFORM_CHANNEL_ID }}
+          VERSION: ${{ needs.availability.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$CHANNEL" =~ ^[CG][A-Z0-9]+$ ]] || exit 1
+          if [[ "$VERSION" == *-alpha.* ]]; then
+            jq -n --arg tag "v$VERSION" '{tagName: $tag}' > "$RUNNER_TEMP/announcement.json"
+          else
+            RELEASE_TAG="v$VERSION" node .github/slack/announcement.mjs published > "$RUNNER_TEMP/announcement.json"
+          fi
+          unset GH_TOKEN
+          node .github/slack/release.mjs < "$RUNNER_TEMP/announcement.json" |
+            jq -e --arg channel "$CHANNEL" '.channel = $channel' > "$RUNNER_TEMP/slack-release-notification.json"
+      - name: Send Slack release notification
+        uses: slackapi/slack-github-action@v4.0.0
+        with:
+          errors: true
+          method: chat.postMessage
+          token: ${{ secrets.SLACK_HOMEY_GITHUB_APP }}
+          payload-file-path: ${{ runner.temp }}/slack-release-notification.json
+
+  dashboard:
+    name: Refresh Developer Platform dashboard
+    needs: availability
+    if: ${{ !cancelled() && needs.availability.result == 'success' }}
+    permissions: {}
+    uses: ./.github/workflows/platform-refresh.yml
+    with:
+      version: ${{ needs.availability.outputs.version }}
+    secrets:
+      HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN: ${{ secrets.HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN }}
+
+  report:
+    name: Summarize release delivery
+    needs: [alpha, publish, availability, deployment, announcement, dashboard]
+    if: ${{ !cancelled() && (needs.alpha.outputs.published_version != '' || needs.publish.outputs.published_version != '') }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Report publication and follow-up jobs
+        env:
+          VERSION: ${{ needs.alpha.outputs.published_version || needs.publish.outputs.published_version }}
+          AVAILABILITY: ${{ needs.availability.result }}
+          WAIT_SECONDS: ${{ needs.availability.outputs.seconds }}
+          DEPLOYMENT: ${{ needs.deployment.result }}
+          ANNOUNCEMENT: ${{ needs.announcement.result }}
+          DASHBOARD: ${{ needs.dashboard.result }}
+          DASHBOARD_RUN: ${{ needs.dashboard.outputs.run_id }}
+          ANNOUNCE: ${{ needs.publish.outputs.announce }}
+          ALPHA_RESULT: ${{ needs.alpha.result }}
+        run: |
+          if [[ "$AVAILABILITY" == success ]]; then
+            AVAILABILITY="verified after ${WAIT_SECONDS}s"
+          fi
+          if [[ "$GITHUB_REF_NAME" == testing && "$ANNOUNCE" != true ]]; then
+            ANNOUNCEMENT="beta announcement disabled"
+          fi
+          if [[ "$DASHBOARD_RUN" =~ ^[0-9]+$ ]]; then
+            DASHBOARD="[$DASHBOARD](https://github.com/athombv/homey-developer-platform/actions/runs/$DASHBOARD_RUN)"
+          fi
+          {
+            echo "## Delivery of homey@$VERSION"
+            echo
+            echo "| Step | Result |"
+            echo "| --- | --- |"
+            echo "| Package validation | passed |"
+            echo "| npm publication | accepted |"
+            if [[ "$ALPHA_RESULT" != skipped ]]; then
+              echo "| Alpha release and tag push | $ALPHA_RESULT |"
+            else
+              echo "| Promoted Git tag | verified |"
+            fi
+            echo "| npm tag and tarball integrity | $AVAILABILITY |"
+            echo "| Deployment notice | $DEPLOYMENT |"
+            echo "| Testing announcement | $ANNOUNCEMENT |"
+            echo "| Slack topic and dashboard | $DASHBOARD |"
+          } >> "$GITHUB_STEP_SUMMARY"
