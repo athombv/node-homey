@@ -1,13 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import colors from 'colors';
-import { AIReviewer } from 'homey-lib';
+import { AIReviewer } from '@homey/app-reviewer';
 
 import Log from '../../../lib/Log.js';
 import AppFactory from '../../../lib/AppFactory.js';
 import AppPython from '../../../lib/AppPython.js';
+import { ClaudeReviewClient } from '../../../lib/app/ClaudeReviewClient.mjs';
+import { CodexReviewClient } from '../../../lib/app/CodexReviewClient.mjs';
+import { ReviewProgress } from '../../../lib/app/ReviewProgress.mjs';
 
-const DEFAULT_MODEL = 'openai/gpt-5.4';
+const DEFAULT_MODEL = 'openai/gpt-6-luna';
 const SUBMISSION_TYPES = ['new', 'update'];
 
 const PROVIDER_ENV = {
@@ -37,10 +40,18 @@ export const builder = (yargs) => {
       description:
         'Submission type — "new" for first submission, "update" if the app is already live.',
     })
-    .option('model', {
-      default: DEFAULT_MODEL,
+    .option('auth', {
+      choices: ['api-key', 'codex', 'claude'],
+      default: 'api-key',
       type: 'string',
-      description: `Model in "<provider>/<model>" form. Default: ${DEFAULT_MODEL}. Any other model prints a warning.`,
+      requiresArg: true,
+      description:
+        'Use a provider API key, Codex signed in with ChatGPT, or Claude Code signed in with a Claude plan.',
+    })
+    .option('model', {
+      type: 'string',
+      requiresArg: true,
+      description: `Model in "<provider>/<model>" form. Defaults to ${DEFAULT_MODEL} with API keys or the selected CLI’s default model.`,
     })
     .option('json', {
       type: 'boolean',
@@ -57,10 +68,14 @@ export const builder = (yargs) => {
     .epilogue(
       [
         'Data handling:',
-        "  The app's source files and images are sent to the model provider you select",
-        '  with --model (OpenAI or Anthropic), using your own API key. Files that may',
-        '  contain credentials (.env, env.json, .npmrc, private keys) are never sent,',
-        '  files ignored by .homeyignore/.gitignore are skipped, and secret-shaped',
+        "  With --auth api-key, the app's source files and images go to OpenAI or",
+        '  Anthropic using your API key. With --auth codex, the Codex CLI sends them',
+        '  to OpenAI using your ChatGPT account. Run "codex login" first.',
+        '  With --auth claude, Claude Code sends them to Anthropic using your Claude',
+        '  plan. Run "claude auth login" first. Plan limits, any enabled usage credits',
+        '  and managed policies apply. Use --model anthropic/<model> or omit --model.',
+        '  The reviewer skips credential files (.env, env.json, .npmrc, private keys)',
+        '  and files ignored by .homeyignore/.gitignore. Secret-shaped',
         '  values found in the remaining source are replaced with [REDACTED:…] markers.',
         '  A summary of what will be sent is printed before the request; use --verbose',
         '  for the full file list.',
@@ -73,6 +88,21 @@ export const builder = (yargs) => {
 };
 
 export const handler = async (yargs) => {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const showProgress = !yargs.json && !process.env.HOMEY_AI_REVIEW_DRY_RUN;
+  const progress = showProgress ? new ReviewProgress() : undefined;
+
+  function cancelReview() {
+    progress?.stop();
+    console.error('Review cancelled.');
+    controller.abort();
+
+    // The built-in API clients don't accept an AbortSignal. Exit to close
+    // their HTTP connection. Local CLIs need to finish their asynchronous cleanup.
+    if (yargs.auth === 'api-key') process.exit(130);
+  }
+
   try {
     const appPath = path.resolve(yargs.path);
     if (!fs.existsSync(path.join(appPath, 'app.json'))) {
@@ -81,72 +111,154 @@ export const handler = async (yargs) => {
       );
     }
 
-    const { model } = yargs;
-    const slash = model.indexOf('/');
-    if (slash < 0) throw new Error(`--model must be "<provider>/<model>" (got "${model}")`);
-    const provider = model.slice(0, slash);
-    const envVar = PROVIDER_ENV[provider];
-    if (!envVar) {
-      throw new Error(
-        `Unsupported provider "${provider}". Supported: ${Object.keys(PROVIDER_ENV).join(', ')}.`,
-      );
-    }
-    if (!process.env[envVar] && !process.env.HOMEY_AI_REVIEW_DRY_RUN) {
-      throw new Error(
-        `${envVar} is not set. Create an API key and export it, e.g.:\n  export ${envVar}="sk-…"\n  homey app review`,
-      );
-    }
+    const { auth } = yargs;
+    const model = auth === 'api-key' ? (yargs.model ?? DEFAULT_MODEL) : yargs.model;
+    const { reviewer, destination, cliName, provider } = createReviewer({
+      auth,
+      model,
+      signal,
+      onReviewStarted: (selectedModel) => {
+        if (!progress) return;
+
+        progress.stop();
+        Log.success(`Connected to ${cliName}`);
+        const resolvedModel = `${provider}/${selectedModel}`;
+        warnIfUnofficialModel(resolvedModel);
+        progress.start(`Reviewing app with ${resolvedModel}`);
+      },
+    });
 
     // Structural rules are the validator's job: an app that fails publish
     // validation can never reach the store review, so don't spend tokens on it.
     await validateForPublish(appPath, { quiet: yargs.json });
     const manifest = JSON.parse(fs.readFileSync(path.join(appPath, 'app.json'), 'utf-8'));
 
-    if (model !== DEFAULT_MODEL && !yargs.json) {
-      Log(
-        colors.yellow(
-          `⚠  Using "${model}" — Athom's official review uses "${DEFAULT_MODEL}". Results may differ.`,
-        ),
-      );
-    }
-
-    const customInstructions = readCustomInstructions(appPath);
-    const images = collectImages(appPath, manifest);
-
     if (!yargs.json) {
-      Log.info(`→ Reviewing ${manifest.id}@${manifest.version} (${yargs.type}) with ${model}`);
-      Log.info(
-        `→ ${images.length} images will be reviewed${customInstructions ? ', app-specific instructions loaded' : ''}`,
-      );
+      Log.info(`→ Reviewing ${manifest.id}@${manifest.version} (${yargs.type})`);
       Log.info('→ Overlap with existing App Store apps is only checked in the official review');
+      if (auth === 'api-key') warnIfUnofficialModel(model);
     }
 
-    const reviewer = new AIReviewer({ modelString: model });
-    const t0 = Date.now();
+    process.once('SIGINT', cancelReview);
+    progress?.start('Preparing review');
     const result = await reviewer.review({
       appPath,
       manifest,
       brandColor: manifest.brandColor,
       submissionType: yargs.type,
-      images,
-      customInstructions,
-      onExtracted: (extraction) =>
-        reportExtraction(extraction, { provider, quiet: yargs.json, verbose: yargs.verbose }),
+      images: collectImages(appPath, manifest),
+      useLocalReviewImages: true,
+      useLocalReviewInstructions: true,
+      onExtracted: (extraction) => {
+        signal.throwIfAborted();
+        progress?.stop();
+        reportExtraction(extraction, { destination, quiet: yargs.json, verbose: yargs.verbose });
+        progress?.start(cliName ? `Connecting to ${cliName}` : `Reviewing app with ${model}`);
+      },
     });
-    const duration = ((Date.now() - t0) / 1000).toFixed(1);
+
+    signal.throwIfAborted();
+    progress?.stop();
 
     if (yargs.json) {
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-    } else {
-      renderResult(result, { duration, verbose: yargs.verbose });
+    } else if (progress) {
+      Log.success(`Review completed in ${progress.elapsed} with ${result.model}`);
+      renderResult(result, {
+        duration: progress.elapsedSeconds.toFixed(1),
+        verbose: yargs.verbose,
+      });
     }
 
-    process.exit(result.verdict === 'reject' ? 1 : 0);
+    // Let Node drain large reviews when stdout is piped.
+    process.exitCode = result.verdict === 'reject' ? 1 : 0;
   } catch (err) {
-    Log.error(err);
-    process.exit(1);
+    progress?.stop();
+    if (signal.aborted) {
+      process.exitCode = 130;
+      return;
+    }
+
+    if (yargs.json) {
+      console.error(err.message);
+    } else {
+      Log.error(err);
+    }
+    process.exitCode = 1;
+  } finally {
+    process.off('SIGINT', cancelReview);
   }
 };
+
+function warnIfUnofficialModel(model) {
+  if (model === DEFAULT_MODEL) return;
+
+  Log(
+    colors.yellow(
+      `⚠  Using ${model}. Athom's official review uses "${DEFAULT_MODEL}". Results may differ.`,
+    ),
+  );
+}
+
+function createReviewer({ auth, model, signal, onReviewStarted }) {
+  if (Array.isArray(auth)) {
+    throw new Error('Specify --auth only once.');
+  }
+
+  if (Array.isArray(model)) {
+    throw new Error('Specify --model only once.');
+  }
+
+  const slash = model?.indexOf('/');
+  if (slash === -1) {
+    throw new Error(`--model must be "<provider>/<model>" (got "${model}")`);
+  }
+
+  const provider = model?.slice(0, slash);
+
+  if (auth === 'claude' || auth === 'codex') {
+    const isClaude = auth === 'claude';
+    const expectedProvider = isClaude ? 'anthropic' : 'openai';
+    const vendor = isClaude ? 'Anthropic' : 'OpenAI';
+    const cliName = isClaude ? 'Claude Code' : 'Codex';
+    const modelName = model?.slice(slash + 1).trim();
+
+    if (
+      model !== undefined &&
+      (provider !== expectedProvider || !modelName || modelName.startsWith('-'))
+    ) {
+      throw new Error(
+        `--auth ${auth} requires an ${vendor} model. Use --model "${expectedProvider}/<model>" or omit --model.`,
+      );
+    }
+
+    const Client = isClaude ? ClaudeReviewClient : CodexReviewClient;
+    const client = new Client({ model: modelName, signal, onReviewStarted });
+
+    return {
+      reviewer: new AIReviewer({ client }),
+      destination: `${vendor} via ${cliName}`,
+      cliName,
+      provider: expectedProvider,
+    };
+  }
+
+  if (!Object.hasOwn(PROVIDER_ENV, provider)) {
+    throw new Error(
+      `Unsupported provider "${provider}". Supported: ${Object.keys(PROVIDER_ENV).join(', ')}.`,
+    );
+  }
+
+  const envVar = PROVIDER_ENV[provider];
+
+  if (!process.env[envVar] && !process.env.HOMEY_AI_REVIEW_DRY_RUN) {
+    throw new Error(
+      `${envVar} is not set. Create an API key and export it, e.g.:\n  export ${envVar}="sk-…"\n  homey app review`,
+    );
+  }
+
+  return { reviewer: new AIReviewer({ modelString: model }), destination: provider };
+}
 
 /**
  * Same check `homey app validate` does. With --json, its progress output goes
@@ -169,13 +281,26 @@ async function validateForPublish(appPath, { quiet }) {
  * provider is about to receive.
  */
 function reportExtraction(
-  { files, excluded, redactions, totalSize },
-  { provider, quiet, verbose },
+  { files, excluded, redactions, totalSize, imagePaths, hasLocalReviewInstructions },
+  { destination, quiet, verbose },
 ) {
   if (quiet) return;
 
+  const action = process.env.HOMEY_AI_REVIEW_DRY_RUN ? 'selected for' : 'will be sent to';
+
   Log.info(
-    `→ ${files.length} source files (${(totalSize / 1024).toFixed(1)}KB) will be sent to ${provider}`,
+    `→ ${imagePaths.length} ${imagePaths.length === 1 ? 'image' : 'images'} selected for review`,
+  );
+  if (verbose || process.env.HOMEY_AI_REVIEW_DRY_RUN) {
+    for (const imagePath of imagePaths) Log(colors.grey(`    ${imagePath}`));
+  }
+
+  if (hasLocalReviewInstructions) {
+    Log.info('→ Local app-specific instructions loaded from .homeyreview.md');
+  }
+
+  Log.info(
+    `→ ${files.length} source files (${(totalSize / 1024).toFixed(1)}KB) ${action} ${destination}`,
   );
   if (verbose) {
     for (const file of files) Log(colors.grey(`    ${file}`));
@@ -201,19 +326,13 @@ function reportExtraction(
   }
 }
 
-function readCustomInstructions(appPath) {
-  const file = path.join(appPath, '.homeyreview.md');
-  if (!fs.existsSync(file)) return undefined;
-  const content = fs.readFileSync(file, 'utf-8').trim();
-  return content || undefined;
-}
-
 function collectImages(appPath, manifest) {
   const images = [];
   const add = (label, rel) => {
     if (!rel) return;
-    const abs = path.resolve(appPath, rel.replace(/^\/+/, ''));
-    if (fs.existsSync(abs)) images.push({ label, source: abs });
+
+    const source = path.resolve(appPath, rel.replace(/^\/+/, ''));
+    images.push({ label, source });
   };
 
   const mImages = manifest.images || {};
