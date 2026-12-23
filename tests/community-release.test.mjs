@@ -89,7 +89,11 @@ test('community messages use published stable notes and inherit the webhook iden
   }
 
   const message = prepare(tagName, false);
-  assert.deepEqual(Object.keys(message).sort(), ['blocks', 'text']);
+  assert.equal(message.unfurl_links, false);
+  assert.equal(message.unfurl_media, false);
+  assert.equal(message.channel, undefined);
+  assert.equal(message.username, undefined);
+  assert.equal(message.icon_url, undefined);
   assert.match(message.blocks[0].text.text, /Homey CLI v4\.6\.2 released/);
   assert.match(prepare(tagName, true).text, /\[TEST\]/);
   for (const tag of ['', 'v4.6.2-alpha.1', 'v4.6.2-beta.1']) {
