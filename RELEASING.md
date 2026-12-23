@@ -154,7 +154,7 @@ A beta preview needs the tag and a GitHub draft or published prerelease.
 A resend needs published notes and the current npm version.
 
 To send a message manually, open **Actions → 📦 Release - Slack Notifications** on
-`develop`. Leave `release_tag` blank for the current production release. Enter
+`develop`. For internal messages, leave `release_tag` blank for the current production release. Enter
 `vX.Y.Z-alpha.N` or `vX.Y.Z-beta.N` to select a prerelease. This workflow never
 publishes a package or changes Git.
 
@@ -162,6 +162,7 @@ publishes a package or changes Git.
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `slack-preview` (default) | Posts a labeled preview to `#development-slack-test`. Stable and beta previews can use a draft. Alpha previews need a matching Git tag.                                                              |
 | `slack-resend`            | Posts to `#testing-homey-developer-platform`. The version must match its Git tag and the current npm channel. Stable resends also require the production tree and a published stable GitHub Release. |
+| `community-preview`       | Posts a private Homey Community preview of a published stable tag. Leave the tag blank for the latest GitHub Release.                                                                                |
 
 Use `slack-resend` to recover a missing stable notification or deliberately
 announce a published prerelease. Check for an existing message first because
@@ -171,6 +172,20 @@ and cannot be announced as a prerelease.
 The workflow uses the `SLACK_HOMEY_GITHUB_APP` secret and the channel IDs in
 `SLACK_DEVELOPMENT_SLACK_TEST_CHANNEL_ID`, `SLACK_DEVELOPMENT_NOTIFICATIONS_CHANNEL_ID`
 and `SLACK_TESTING_HOMEY_DEVELOPER_PLATFORM_CHANNEL_ID`.
+
+### Homey Community
+
+After a new stable upload from `production` passes the npm download check, the
+community job posts the published changelog independently of the internal
+notifications. Alphas, betas and dry runs skip this job.
+
+The Homey Slack app has two channel-specific incoming webhooks. Store them as
+repository Actions secrets. Set the repository Actions variable
+`SLACK_HOMEY_COMMUNITY_PUBLIC` to `true` to start sending future stable releases
+to `#developers` using `SLACK_HOMEY_COMMUNITY_WEBHOOK_URL`. Leave it unset or
+set it to `false` to send labeled previews to the private test channel using
+`SLACK_HOMEY_COMMUNITY_TEST_WEBHOOK_URL`. Manual `community-preview` runs always
+use the test webhook. Check the destination before retrying a failed job.
 
 ### Preview locally without posting
 

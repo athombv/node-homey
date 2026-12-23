@@ -1,0 +1,56 @@
+name: Homey Community release announcement
+
+on:
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        required: true
+    secrets:
+      preview_webhook:
+        required: true
+      public_webhook:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+    env:
+      SLACK_IS_PREVIEW: >-
+        ${{ github.event_name != 'push' || github.ref != 'refs/heads/production' ||
+        vars.SLACK_HOMEY_COMMUNITY_PUBLIC != 'true' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Render a published stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$RELEASE_TAG" && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            RELEASE_TAG="$(gh release view --json tagName --jq .tagName)"
+          fi
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Homey Community announcements require a stable vX.Y.Z tag."
+            exit 1
+          fi
+
+          node .github/slack/announcement.mjs published > "$RUNNER_TEMP/announcement.json"
+          node .github/slack/release.mjs < "$RUNNER_TEMP/announcement.json" |
+            jq -e '{text, blocks}' > "$RUNNER_TEMP/community.json"
+      - name: Send Homey Community announcement
+        uses: slackapi/slack-github-action@v4.0.0
+        with:
+          errors: true
+          webhook-type: incoming-webhook
+          webhook: ${{ secrets[env.SLACK_IS_PREVIEW == 'false' && 'public_webhook' || 'preview_webhook'] }}
+          payload-file-path: ${{ runner.temp }}/community.json

@@ -5,22 +5,33 @@ on:
     inputs:
       operation:
         type: choice
-        description: Preview in development-slack-test or send an announcement to testing-homey-developer-platform
+        description: Preview or resend internally, or preview a stable release privately in Homey Community
         required: true
         default: slack-preview
         options:
           - slack-preview
           - slack-resend
+          - community-preview
       release_tag:
         type: string
-        description: Git tag (default production, specify vX.Y.Z-alpha.N or vX.Y.Z-beta.N for a prerelease)
+        description: Git tag (defaults to production internally or the latest published release for community previews)
         required: false
 
 permissions: {}
 
 jobs:
+  community:
+    if: inputs.operation == 'community-preview'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/community-release.yml
+    with:
+      release_tag: ${{ inputs.release_tag }}
+    secrets:
+      preview_webhook: ${{ secrets.SLACK_HOMEY_COMMUNITY_TEST_WEBHOOK_URL }}
+
   notify:
-    if: github.ref == 'refs/heads/develop'
+    if: github.ref == 'refs/heads/develop' && inputs.operation != 'community-preview'
     # GitHub requires push access to see draft releases in a preview.
     permissions:
       contents: write
