@@ -66,9 +66,23 @@ jobs:
           echo "Waiting for Developer Platform run $run_id"
 
           # Retry reads only. A second dispatch could send another preview.
+          read_platform_run() {
+            local delay response
+            for delay in 0 2 4 8; do
+              if (( delay > 0 )); then sleep "$delay"; fi
+              # gh may print an error body on stdout. Only return successful reads.
+              if response="$(gh api "$@")"; then
+                printf '%s\n' "$response"
+                return 0
+              fi
+            done
+            echo "::error::Failed to read platform run $run_id after four attempts. Inspect it before retrying." >&2
+            return 1
+          }
+
           run="repos/$repo/actions/runs/$run_id"
           for _ in {1..100}; do
-            result="$(gh api "$run" --jq '.conclusion // "pending"' || echo pending)"
+            result="$(read_platform_run "$run" --jq '.conclusion // "pending"')"
             [[ "$result" == pending ]] || break
             sleep 15
           done
@@ -76,7 +90,7 @@ jobs:
             echo "::error::Timed out. Check platform run $run_id before retrying."
             exit 1
           fi
-          jobs="$(gh api "$run/jobs?filter=latest&per_page=100")"
+          jobs="$(read_platform_run "$run/jobs?filter=latest&per_page=100")"
           missing=false
           for channel in Slack Discord; do
             status="$(jq -r --arg channel "$channel" '

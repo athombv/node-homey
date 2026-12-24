@@ -227,8 +227,10 @@ send until a maintainer [reconciles the receipt](https://github.com/athombv/home
 Mark it delivered if the message exists, or failed only after confirming it
 was never posted.
 
-Use **Re-run failed jobs** on the original platform run. This reuses the
-saved announcement and destinations for up to 14 days. It skips confirmed deliveries.
+Use **Re-run failed jobs** on the original platform run while its announcement
+artifact is available (up to 14 days). **Re-run all jobs** restores the original
+announcement and destinations from the private platform check. Both paths skip
+confirmed deliveries and stop if a verified release tag has moved.
 No npm upload is needed. The original product run keeps its recorded result.
 
 Retrying this repository's notification job starts a new platform run and

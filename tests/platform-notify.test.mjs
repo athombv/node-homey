@@ -17,21 +17,32 @@ function dispatch(t, overrides = {}) {
   const output = join(dir, 'output');
   const summary = join(dir, 'summary');
   const calls = join(dir, 'calls');
-  for (const path of [output, summary, calls]) {
+  const reads = join(dir, 'reads');
+  for (const path of [output, summary, calls, reads]) {
     writeFileSync(path, '');
   }
   writeFileSync(
     join(dir, 'gh'),
     `#!/bin/bash
+read_response() {
+  local endpoint="$1" failures="$2" response="$3"
+  echo "$endpoint" >> "$READS"
+  if (( $(grep -c "^$endpoint$" "$READS") <= failures )); then
+    echo '{"message":"Service Unavailable"}'
+    exit 1
+  fi
+  echo "$response"
+}
 case "$*" in
   *--method*POST*) echo "$*" >> "$CALLS"; echo 456 ;;
-  */runs/456/jobs*) echo "$JOBS" ;;
-  */runs/456*) echo "$RESULT" ;;
+  */runs/456/jobs*) read_response jobs "$JOBS_FAILURES" "$JOBS" ;;
+  */runs/456*) read_response status "$STATUS_FAILURES" "$RESULT" ;;
   *) exit 1 ;;
 esac
 `,
     { mode: 0o755 },
   );
+  writeFileSync(join(dir, 'sleep'), '#!/bin/bash\nexit 0\n', { mode: 0o755 });
   const result = spawnSync('bash', ['-c', run], {
     env: {
       PATH: `${dir}:${process.env.PATH}`,
@@ -45,6 +56,9 @@ esac
       OPERATION: 'preview',
       RELEASE_TAG: 'v1.2.3',
       CALLS: calls,
+      READS: reads,
+      STATUS_FAILURES: '0',
+      JOBS_FAILURES: '0',
       RESULT: 'success',
       JOBS: JSON.stringify({
         jobs: [
@@ -59,6 +73,7 @@ esac
   });
   return {
     result,
+    reads: readFileSync(reads, 'utf8').trim().split('\n'),
     output: readFileSync(output, 'utf8'),
     summary: readFileSync(summary, 'utf8'),
     calls: readFileSync(calls, 'utf8'),
@@ -80,6 +95,36 @@ test('dispatches once with the package, source and preview ref', (t) => {
       ),
     );
     assert.match(output, /run_id=456/);
+  }
+});
+
+test('discards failed GitHub JSON responses and retries only reads', (t) => {
+  const { result, calls, reads, output } = dispatch(t, {
+    STATUS_FAILURES: '1',
+    JOBS_FAILURES: '1',
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(calls.trim().split('\n').length, 1);
+  assert.deepEqual(reads, ['status', 'status', 'jobs', 'jobs']);
+  assert.equal(output, 'run_id=456\nslack=#release-test success\ndiscord=#release-test success\n');
+});
+
+test('persistent read failures stop after four attempts and retain the original run ID', (t) => {
+  for (const endpoint of ['status', 'jobs']) {
+    const { result, calls, reads, output, summary } = dispatch(t, {
+      [`${endpoint.toUpperCase()}_FAILURES`]: '10',
+    });
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /platform run 456/);
+    assert.equal(calls.trim().split('\n').length, 1);
+    const attempts = reads.filter((read) => {
+      return read === endpoint;
+    });
+    assert.equal(attempts.length, 4);
+    assert.equal(output, 'run_id=456\n');
+    assert.match(summary, /actions\/runs\/456/);
   }
 });
 
