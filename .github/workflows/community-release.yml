@@ -55,10 +55,7 @@ jobs:
         if: inputs.platform == 'slack'
         env:
           SLACK_IS_PREVIEW: ${{ env.IS_PREVIEW }}
-        run: |
-          set -euo pipefail
-          node .github/slack/release.mjs < "$RUNNER_TEMP/announcement.json" |
-            jq -e '{text, blocks, unfurl_links: false, unfurl_media: false}' > "$RUNNER_TEMP/community.json"
+        run: node .github/slack/release.mjs community < "$RUNNER_TEMP/announcement.json" > "$RUNNER_TEMP/community.json"
       - name: Send Slack announcement
         if: inputs.platform == 'slack'
         uses: slackapi/slack-github-action@v4.0.0

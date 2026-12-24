@@ -85,13 +85,8 @@ test('each manual community preview has only its private webhook and skips inter
 });
 
 test('community messages use published stable notes and inherit the webhook identity', (t) => {
-  if (
-    !process.env.CI &&
-    ['bash', 'jq'].some((bin) => {
-      return spawnSync(bin, ['--version']).status !== 0;
-    })
-  ) {
-    t.skip('Requires bash and jq');
+  if (!process.env.CI && spawnSync('bash', ['--version']).status !== 0) {
+    t.skip('Requires bash');
     return;
   }
 
@@ -143,7 +138,21 @@ test('community messages use published stable notes and inherit the webhook iden
   assert.equal(message.username, undefined);
   assert.equal(message.icon_url, undefined);
   assert.match(message.blocks[0].text.text, /Homey CLI v4\.6\.2 released/);
-  assert.match(prepare(tagName, true).text, /\[TEST\]/);
+  assert.deepEqual(
+    message.blocks.map((block) => {
+      return block.type;
+    }),
+    ['header', 'markdown', 'divider', 'section', 'actions'],
+  );
+  const npmButton = message.blocks[4].elements.at(-1);
+  assert.equal(npmButton.text.text, 'View on npm');
+  assert.equal(message.text, `${message.blocks[0].text.text} · ${npmButton.url}`);
+  assert.equal(message.blocks[3].text.verbatim, true);
+  assert.equal(npmButton.url, 'https://www.npmjs.com/package/homey/v/4.6.2');
+  assert.equal(message.blocks[4].elements[0].url, url);
+  assert.match(message.blocks[1].text, /Logout on refresh failure/);
+  assert.ok(message.blocks[3].text.text.includes('npm install --global homey@4.6.2'));
+  assert.equal(prepare(tagName, true).text, `🧪 Preview: Homey CLI v4.6.2 · ${npmButton.url}`);
   for (const tag of ['', 'v4.6.2-alpha.1', 'v4.6.2-beta.1']) {
     assert.throws(() => {
       prepare(tag, true);

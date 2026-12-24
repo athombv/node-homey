@@ -178,7 +178,9 @@ and `SLACK_TESTING_HOMEY_DEVELOPER_PLATFORM_CHANNEL_ID`.
 
 After a new stable upload from `production` passes the npm download check, the
 Slack and Discord jobs post the published changelog and install command.
-They run independently and report their results separately. Alphas, betas
+Community Slack posts show the release title, notes, install command and
+buttons for the public GitHub Release and npm. Publisher attribution stays
+in internal Slack. Both jobs report their results separately. Alphas, betas
 and dry runs skip both jobs.
 
 Each platform has one incoming webhook per channel. The `athombv`
