@@ -228,7 +228,7 @@ Mark it delivered if the message exists, or failed only after confirming it
 was never posted.
 
 Use **Re-run failed jobs** on the original platform run. This reuses the
-announcement and destinations saved for 31 days and skips successful deliveries.
+saved announcement and destinations for up to 14 days. It skips confirmed deliveries.
 No npm upload is needed. The original product run keeps its recorded result.
 
 Retrying this repository's notification job starts a new platform run and
