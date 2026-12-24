@@ -28,7 +28,7 @@ jobs:
     with:
       release_tag: ${{ inputs.release_tag }}
     secrets:
-      preview_webhook: ${{ secrets.SLACK_HOMEY_COMMUNITY_TEST_WEBHOOK_URL }}
+      preview_webhook: ${{ secrets.SLACK_HOMEY_COMMUNITY_HOMEY_CLI_RELEASE_TEST_WEBHOOK_URL }}
 
   notify:
     if: github.ref == 'refs/heads/develop' && inputs.operation != 'community-preview'

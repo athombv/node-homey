@@ -22,7 +22,7 @@ test('only verified production uploads on latest can reach the public webhook', 
   assert.equal(community.with.release_tag, 'v${{ needs.availability.outputs.version }}');
   assert.equal(
     community.secrets.public_webhook,
-    '${{ secrets.SLACK_HOMEY_COMMUNITY_WEBHOOK_URL }}',
+    '${{ secrets.SLACK_HOMEY_COMMUNITY_DEVELOPERS_WEBHOOK_URL }}',
   );
   assert.ok(report.needs.includes('community'));
 
@@ -31,7 +31,7 @@ test('only verified production uploads on latest can reach the public webhook', 
   assert.equal(preview.if, "inputs.operation == 'community-preview'");
   assert.match(notify.if, /inputs.operation != 'community-preview'/);
   assert.deepEqual(preview.secrets, {
-    preview_webhook: '${{ secrets.SLACK_HOMEY_COMMUNITY_TEST_WEBHOOK_URL }}',
+    preview_webhook: '${{ secrets.SLACK_HOMEY_COMMUNITY_HOMEY_CLI_RELEASE_TEST_WEBHOOK_URL }}',
   });
   assert.equal(community.secrets.preview_webhook, preview.secrets.preview_webhook);
   assert.match(announce.env.SLACK_IS_PREVIEW, /vars.SLACK_HOMEY_COMMUNITY_PUBLIC != 'true'/);

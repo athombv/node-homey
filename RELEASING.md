@@ -179,13 +179,20 @@ After a new stable upload from `production` passes the npm download check, the
 community job posts the published changelog independently of the internal
 notifications. Alphas, betas and dry runs skip this job.
 
-The Homey Slack app has two channel-specific incoming webhooks. Store them as
-repository Actions secrets. Set the repository Actions variable
-`SLACK_HOMEY_COMMUNITY_PUBLIC` to `true` to start sending future stable releases
-to `#developers` using `SLACK_HOMEY_COMMUNITY_WEBHOOK_URL`. Leave it unset or
-set it to `false` to send labeled previews to the private test channel using
-`SLACK_HOMEY_COMMUNITY_TEST_WEBHOOK_URL`. Manual `community-preview` runs always
-use the test webhook. Check the destination before retrying a failed job.
+The Homey Slack app has one incoming webhook per channel. The `athombv`
+organization shares these Actions secrets with `node-homey`, `node-homey-api`
+and `node-homey-mcp`.
+
+| Slack channel                       | Organization Actions secret                                |
+| ----------------------------------- | ---------------------------------------------------------- |
+| `#developers`                       | `SLACK_HOMEY_COMMUNITY_DEVELOPERS_WEBHOOK_URL`             |
+| `#homey-cli-release-test` (private) | `SLACK_HOMEY_COMMUNITY_HOMEY_CLI_RELEASE_TEST_WEBHOOK_URL` |
+
+Set the repository Actions variable `SLACK_HOMEY_COMMUNITY_PUBLIC` to `true`
+to announce future stable releases in `#developers`. Leave it unset or set it
+to `false` to send labeled previews to `#homey-cli-release-test`. Manual
+`community-preview` runs always use the private channel. Check the destination
+before retrying a failed job.
 
 ### Preview locally without posting
 

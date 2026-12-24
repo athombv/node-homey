@@ -378,8 +378,8 @@ jobs:
     with:
       release_tag: v${{ needs.availability.outputs.version }}
     secrets:
-      preview_webhook: ${{ secrets.SLACK_HOMEY_COMMUNITY_TEST_WEBHOOK_URL }}
-      public_webhook: ${{ secrets.SLACK_HOMEY_COMMUNITY_WEBHOOK_URL }}
+      preview_webhook: ${{ secrets.SLACK_HOMEY_COMMUNITY_HOMEY_CLI_RELEASE_TEST_WEBHOOK_URL }}
+      public_webhook: ${{ secrets.SLACK_HOMEY_COMMUNITY_DEVELOPERS_WEBHOOK_URL }}
 
   dashboard:
     name: Refresh Developer Platform dashboard
