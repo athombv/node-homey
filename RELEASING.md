@@ -183,14 +183,14 @@ The Homey Slack app has one incoming webhook per channel. The `athombv`
 organization shares these Actions secrets with `node-homey`, `node-homey-api`
 and `node-homey-mcp`.
 
-| Slack channel                       | Organization Actions secret                                |
-| ----------------------------------- | ---------------------------------------------------------- |
-| `#developers`                       | `SLACK_HOMEY_COMMUNITY_DEVELOPERS_WEBHOOK_URL`             |
-| `#homey-cli-release-test` (private) | `SLACK_HOMEY_COMMUNITY_HOMEY_CLI_RELEASE_TEST_WEBHOOK_URL` |
+| Slack channel             | Organization Actions secret                      |
+| ------------------------- | ------------------------------------------------ |
+| `#developers`             | `SLACK_HOMEY_COMMUNITY_DEVELOPERS_WEBHOOK_URL`   |
+| `#release-test` (private) | `SLACK_HOMEY_COMMUNITY_RELEASE_TEST_WEBHOOK_URL` |
 
 Set the repository Actions variable `SLACK_HOMEY_COMMUNITY_PUBLIC` to `true`
 to announce future stable releases in `#developers`. Leave it unset or set it
-to `false` to send labeled previews to `#homey-cli-release-test`. Manual
+to `false` to send labeled previews to `#release-test`. Manual
 `community-preview` runs always use the private channel. Check the destination
 before retrying a failed job.
 
