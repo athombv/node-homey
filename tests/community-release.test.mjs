@@ -6,38 +6,82 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { parse } from 'yaml';
 
-function jobs(file) {
+function workflow(file) {
   const path = new URL(`../.github/workflows/${file}.yml`, import.meta.url);
-  return parse(readFileSync(path, 'utf8')).jobs;
+  return parse(readFileSync(path, 'utf8'));
 }
 
-const { announce } = jobs('community-release');
+const communityRelease = workflow('community-release');
+const { announce } = communityRelease.jobs;
+const { community, discord, report } = workflow('publish-package-npm').jobs;
 
 test('only verified production uploads on latest can reach the public webhook', () => {
-  const { community, report } = jobs('publish-package-npm');
   assert.deepEqual(community.needs, ['availability', 'publish']);
   assert.match(community.if, /github.ref == 'refs\/heads\/production'/);
   assert.match(community.if, /needs.availability.result == 'success'/);
   assert.match(community.if, /needs.publish.outputs.dist_tag == 'latest'/);
   assert.equal(community.with.release_tag, 'v${{ needs.availability.outputs.version }}');
+  assert.equal(community.with.platform, 'slack');
+  assert.equal(community.with.public_enabled, "${{ vars.SLACK_HOMEY_COMMUNITY_PUBLIC == 'true' }}");
   assert.equal(
     community.secrets.public_webhook,
     '${{ secrets.SLACK_HOMEY_COMMUNITY_DEVELOPERS_WEBHOOK_URL }}',
   );
   assert.ok(report.needs.includes('community'));
+  assert.deepEqual(discord.needs, community.needs);
+  assert.equal(discord.if, community.if);
+  assert.equal(discord.uses, community.uses);
+  assert.equal(discord.with.release_tag, community.with.release_tag);
+  assert.equal(discord.with.platform, 'discord');
+  assert.equal(discord.with.public_enabled, "${{ vars.DISCORD_HOMEY_COMMUNITY_PUBLIC == 'true' }}");
+  assert.equal(
+    discord.secrets.public_webhook,
+    '${{ secrets.DISCORD_HOMEY_COMMUNITY_DEVELOPERS_WEBHOOK_URL }}',
+  );
+  assert.ok(report.needs.includes('discord'));
+  assert.equal(communityRelease.on.workflow_call.inputs.public_enabled.default, false);
+  assert.match(announce.env.IS_PREVIEW, /github.event_name != 'push'/);
+  assert.match(announce.env.IS_PREVIEW, /github.ref != 'refs\/heads\/production'/);
+  assert.match(announce.env.IS_PREVIEW, /!inputs.public_enabled/);
+});
 
-  const { community: preview, notify } = jobs('release-slack');
+test('each manual community preview has only its private webhook and skips internal Slack', () => {
+  const { community: preview, discord: discordPreview, notify } = workflow('release-slack').jobs;
   assert.equal(preview.uses, community.uses);
   assert.equal(preview.if, "inputs.operation == 'community-preview'");
-  assert.match(notify.if, /inputs.operation != 'community-preview'/);
+  assert.equal(preview.with.platform, 'slack');
+  assert.equal(
+    notify.if,
+    "github.ref == 'refs/heads/develop' && (inputs.operation == 'slack-preview' || inputs.operation == 'slack-resend')",
+  );
   assert.deepEqual(preview.secrets, {
     preview_webhook: '${{ secrets.SLACK_HOMEY_COMMUNITY_RELEASE_TEST_WEBHOOK_URL }}',
   });
   assert.equal(community.secrets.preview_webhook, preview.secrets.preview_webhook);
-  assert.match(announce.env.SLACK_IS_PREVIEW, /vars.SLACK_HOMEY_COMMUNITY_PUBLIC != 'true'/);
-  const send = announce.steps.at(-1);
+  assert.equal(discordPreview.uses, discord.uses);
+  assert.equal(discordPreview.if, "inputs.operation == 'discord-preview'");
+  assert.deepEqual(discordPreview.with, {
+    platform: 'discord',
+    release_tag: '${{ inputs.release_tag }}',
+  });
+  assert.deepEqual(discordPreview.secrets, {
+    preview_webhook: '${{ secrets.DISCORD_HOMEY_COMMUNITY_RELEASE_TEST_WEBHOOK_URL }}',
+  });
+  assert.equal(discord.secrets.preview_webhook, discordPreview.secrets.preview_webhook);
+  const send = announce.steps.find((step) => {
+    return step.uses?.startsWith('slackapi/');
+  });
+  assert.equal(send.if, "inputs.platform == 'slack'");
   assert.equal(send.with['webhook-type'], 'incoming-webhook');
-  assert.match(send.with.webhook, /== 'false' && 'public_webhook' \|\| 'preview_webhook'/);
+  assert.match(
+    send.with.webhook,
+    /env.IS_PREVIEW == 'false' && 'public_webhook' \|\| 'preview_webhook'/,
+  );
+  const sendDiscord = announce.steps.find((step) => {
+    return step.run?.includes('.github/discord/release.mjs');
+  });
+  assert.equal(sendDiscord.if, "inputs.platform == 'discord'");
+  assert.equal(sendDiscord.env.DISCORD_WEBHOOK_URL, send.with.webhook);
 });
 
 test('community messages use published stable notes and inherit the webhook identity', (t) => {
@@ -67,13 +111,17 @@ test('community messages use published stable notes and inherit the webhook iden
   };
   const gh = join(dir, 'gh');
   writeFileSync(gh, '#!/bin/sh\ncat "$RUNNER_TEMP/releases.json"\n', { mode: 0o755 });
-  const render = announce.steps.find((step) => {
+  const load = announce.steps.find((step) => {
     return step.run?.includes('announcement.mjs published');
   });
+  const render = announce.steps.find((step) => {
+    return step.run?.includes('slack/release.mjs');
+  });
+  assert.equal(render.env.SLACK_IS_PREVIEW, '${{ env.IS_PREVIEW }}');
 
   function prepare(tag, preview) {
     writeFileSync(join(dir, 'releases.json'), JSON.stringify([[release]]));
-    execFileSync('bash', ['-ec', render.run], {
+    execFileSync('bash', ['-ec', [load.run, render.run].join('\n')], {
       cwd: new URL('../', import.meta.url),
       env: {
         PATH: `${dir}:${process.env.PATH}`,

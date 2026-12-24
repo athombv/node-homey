@@ -119,7 +119,7 @@ preparation links to GitHub Releases and the promotion PR.
 After a new upload, **Verify the npm tag and download** waits up to ten minutes
 for the selected npm tag to point to the uploaded version. It checks the registry
 metadata, downloads the tarball and compares its SHA-512 digest with the file
-that was uploaded. Only then do the Slack jobs and dashboard refresh start.
+that was uploaded. Only then do notifications and the dashboard refresh start.
 **Summarize release delivery** records the upload, verification time, notifications
 and dashboard result, including skipped or failed jobs.
 
@@ -139,7 +139,7 @@ workflow on `master`. The dispatch job uses the existing organization bot
 credential and does not check out code. It links to the exact dashboard run in
 the Actions summary and waits up to 30 minutes for that run to succeed.
 
-## Slack notifications
+## Slack and Discord notifications
 
 Each verified new npm upload sends a one-line deployment notice to
 `#development-notifications`. Dry runs, branch builds and retries that skip
@@ -153,7 +153,7 @@ prerelease text. The message includes install instructions and links.
 A beta preview needs the tag and a GitHub draft or published prerelease.
 A resend needs published notes and the current npm version.
 
-To send a message manually, open **Actions → 📦 Release - Slack Notifications** on
+To send a message manually, open **Actions → 📦 Release - Slack and Discord Notifications** on
 `develop`. For internal messages, leave `release_tag` blank for the current production release. Enter
 `vX.Y.Z-alpha.N` or `vX.Y.Z-beta.N` to select a prerelease. This workflow never
 publishes a package or changes Git.
@@ -162,41 +162,44 @@ publishes a package or changes Git.
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `slack-preview` (default) | Posts a labeled preview to `#development-slack-test`. Stable and beta previews can use a draft. Alpha previews need a matching Git tag.                                                              |
 | `slack-resend`            | Posts to `#testing-homey-developer-platform`. The version must match its Git tag and the current npm channel. Stable resends also require the production tree and a published stable GitHub Release. |
-| `community-preview`       | Posts a private Homey Community preview of a published stable tag. Leave the tag blank for the latest GitHub Release.                                                                                |
+| `community-preview`       | Posts to the private Slack `#release-test` channel. Select a published stable tag or leave it blank for the latest GitHub Release.                                                                   |
+| `discord-preview`         | Posts only to the private Discord `#release-test` channel. Select a published stable tag or leave it blank for the latest GitHub Release.                                                            |
 
 Use `slack-resend` to recover a missing stable notification or deliberately
 announce a published prerelease. Check for an existing message first because
 each dispatch sends a new one. The legacy `4.6.5` beta lacks a `-beta.N` suffix
 and cannot be announced as a prerelease.
 
-The workflow uses the `SLACK_HOMEY_GITHUB_APP` secret and the channel IDs in
+Internal Slack messages use the `SLACK_HOMEY_GITHUB_APP` secret and the channel IDs in
 `SLACK_DEVELOPMENT_SLACK_TEST_CHANNEL_ID`, `SLACK_DEVELOPMENT_NOTIFICATIONS_CHANNEL_ID`
 and `SLACK_TESTING_HOMEY_DEVELOPER_PLATFORM_CHANNEL_ID`.
 
 ### Homey Community
 
 After a new stable upload from `production` passes the npm download check, the
-community job posts the published changelog independently of the internal
-notifications. Alphas, betas and dry runs skip this job.
+Slack and Discord jobs post the published changelog and install command.
+They run independently and report their results separately. Alphas, betas
+and dry runs skip both jobs.
 
-The Homey Slack app has one incoming webhook per channel. The `athombv`
+Each platform has one incoming webhook per channel. The `athombv`
 organization shares these Actions secrets with `node-homey`, `node-homey-api`
 and `node-homey-mcp`.
 
-| Slack channel             | Organization Actions secret                      |
-| ------------------------- | ------------------------------------------------ |
-| `#developers`             | `SLACK_HOMEY_COMMUNITY_DEVELOPERS_WEBHOOK_URL`   |
-| `#release-test` (private) | `SLACK_HOMEY_COMMUNITY_RELEASE_TEST_WEBHOOK_URL` |
+| Platform | Channel                   | Organization Actions secret                        |
+| -------- | ------------------------- | -------------------------------------------------- |
+| Slack    | `#developers`             | `SLACK_HOMEY_COMMUNITY_DEVELOPERS_WEBHOOK_URL`     |
+| Slack    | `#release-test` (private) | `SLACK_HOMEY_COMMUNITY_RELEASE_TEST_WEBHOOK_URL`   |
+| Discord  | `#developers`             | `DISCORD_HOMEY_COMMUNITY_DEVELOPERS_WEBHOOK_URL`   |
+| Discord  | `#release-test` (private) | `DISCORD_HOMEY_COMMUNITY_RELEASE_TEST_WEBHOOK_URL` |
 
-Set the repository Actions variable `SLACK_HOMEY_COMMUNITY_PUBLIC` to `true`
-to announce future stable releases in `#developers`. Leave it unset or set it
-to `false` to send labeled previews to `#release-test`. Manual
-`community-preview` runs always use the private channel. Check the destination
-before retrying a failed job.
+Set the repository Actions variable `SLACK_HOMEY_COMMUNITY_PUBLIC` or
+`DISCORD_HOMEY_COMMUNITY_PUBLIC` to `true` to announce future stable releases in
+that platform's `#developers`. An unset or false variable sends labeled previews
+to `#release-test`. Manual previews always use the private channel.
 
 ### Preview locally without posting
 
-The publish workflow and local previews use the same [message layout](.github/slack/release.mjs).
+The Slack publish workflow and local previews use the same [message layout](.github/slack/release.mjs).
 With Node.js 24 and GitHub CLI signed in to an account with access to
 [athombv/gh-athom](https://github.com/athombv/gh-athom), install the extension once and try a
 bundled example from this checkout.
@@ -228,7 +231,7 @@ If the upload succeeded and only verification or delivery failed, open the origi
 run and retry the failed job. Retrying verification also runs its dependent jobs.
 This leaves the upload untouched. For a timeout, first confirm that the npm tag
 has caught up. For a digest mismatch, investigate the package before retrying.
-Check Slack for duplicate messages before retrying a notification. To retry just
+Check the relevant Slack or Discord channel before retrying a notification. To retry just
 the dashboard, use the manual dashboard refresh above.
 
 For an interrupted alpha publication, **Re-run all jobs** on the original run to

@@ -128,7 +128,7 @@ test('Slack defaults to a preview and passes channel routing separately from sel
   const { operation } = slack.on.workflow_dispatch.inputs;
   assert.equal(operation.default, 'slack-preview');
   const options = ['slack-preview', 'slack-resend'];
-  if (name === 'homey') options.push('community-preview');
+  if (name === 'homey') options.push('community-preview', 'discord-preview');
   assert.deepEqual(operation.options, options);
 
   const { steps } = slack.jobs.notify;

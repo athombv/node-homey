@@ -367,7 +367,7 @@ jobs:
           payload-file-path: ${{ runner.temp }}/slack-release-notification.json
 
   community:
-    name: Announce stable CLI release in Homey Community
+    name: Announce stable CLI release in Homey Community Slack
     needs: [availability, publish]
     if: >-
       ${{ !cancelled() && github.ref == 'refs/heads/production' &&
@@ -376,10 +376,29 @@ jobs:
       contents: read
     uses: ./.github/workflows/community-release.yml
     with:
+      platform: slack
+      public_enabled: ${{ vars.SLACK_HOMEY_COMMUNITY_PUBLIC == 'true' }}
       release_tag: v${{ needs.availability.outputs.version }}
     secrets:
       preview_webhook: ${{ secrets.SLACK_HOMEY_COMMUNITY_RELEASE_TEST_WEBHOOK_URL }}
       public_webhook: ${{ secrets.SLACK_HOMEY_COMMUNITY_DEVELOPERS_WEBHOOK_URL }}
+
+  discord:
+    name: Announce stable CLI release in Homey Community Discord
+    needs: [availability, publish]
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/production' &&
+      needs.availability.result == 'success' && needs.publish.outputs.dist_tag == 'latest' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/community-release.yml
+    with:
+      platform: discord
+      public_enabled: ${{ vars.DISCORD_HOMEY_COMMUNITY_PUBLIC == 'true' }}
+      release_tag: v${{ needs.availability.outputs.version }}
+    secrets:
+      preview_webhook: ${{ secrets.DISCORD_HOMEY_COMMUNITY_RELEASE_TEST_WEBHOOK_URL }}
+      public_webhook: ${{ secrets.DISCORD_HOMEY_COMMUNITY_DEVELOPERS_WEBHOOK_URL }}
 
   dashboard:
     name: Refresh Developer Platform dashboard
@@ -394,7 +413,7 @@ jobs:
 
   report:
     name: Summarize release delivery
-    needs: [alpha, publish, availability, deployment, announcement, community, dashboard]
+    needs: [alpha, publish, availability, deployment, announcement, community, discord, dashboard]
     if: ${{ !cancelled() && (needs.alpha.outputs.published_version != '' || needs.publish.outputs.published_version != '') }}
     runs-on: ubuntu-latest
     permissions: {}
@@ -407,6 +426,7 @@ jobs:
           DEPLOYMENT: ${{ needs.deployment.result }}
           ANNOUNCEMENT: ${{ needs.announcement.result }}
           COMMUNITY: ${{ needs.community.result }}
+          DISCORD: ${{ needs.discord.result }}
           DASHBOARD: ${{ needs.dashboard.result }}
           DASHBOARD_RUN: ${{ needs.dashboard.outputs.run_id }}
           ANNOUNCE: ${{ needs.publish.outputs.announce }}
@@ -436,6 +456,7 @@ jobs:
             echo "| npm tag and tarball integrity | $AVAILABILITY |"
             echo "| Deployment notice | $DEPLOYMENT |"
             echo "| Testing announcement | $ANNOUNCEMENT |"
-            echo "| Homey Community announcement | $COMMUNITY |"
+            echo "| Homey Community Slack | $COMMUNITY |"
+            echo "| Homey Community Discord | $DISCORD |"
             echo "| Slack topic and dashboard | $DASHBOARD |"
           } >> "$GITHUB_STEP_SUMMARY"

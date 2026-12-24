@@ -3,6 +3,12 @@ name: Homey Community release announcement
 on:
   workflow_call:
     inputs:
+      platform:
+        type: string
+        required: true
+      public_enabled:
+        type: boolean
+        default: false
       release_tag:
         type: string
         required: true
@@ -19,9 +25,9 @@ jobs:
   announce:
     runs-on: ubuntu-latest
     env:
-      SLACK_IS_PREVIEW: >-
+      IS_PREVIEW: >-
         ${{ github.event_name != 'push' || github.ref != 'refs/heads/production' ||
-        vars.SLACK_HOMEY_COMMUNITY_PUBLIC != 'true' }}
+        !inputs.public_enabled }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -30,7 +36,7 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Render a published stable release
+      - name: Load a published stable release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
@@ -45,12 +51,24 @@ jobs:
           fi
 
           node .github/slack/announcement.mjs published > "$RUNNER_TEMP/announcement.json"
+      - name: Render Slack announcement
+        if: inputs.platform == 'slack'
+        env:
+          SLACK_IS_PREVIEW: ${{ env.IS_PREVIEW }}
+        run: |
+          set -euo pipefail
           node .github/slack/release.mjs < "$RUNNER_TEMP/announcement.json" |
             jq -e '{text, blocks, unfurl_links: false, unfurl_media: false}' > "$RUNNER_TEMP/community.json"
-      - name: Send Homey Community announcement
+      - name: Send Slack announcement
+        if: inputs.platform == 'slack'
         uses: slackapi/slack-github-action@v4.0.0
         with:
           errors: true
           webhook-type: incoming-webhook
-          webhook: ${{ secrets[env.SLACK_IS_PREVIEW == 'false' && 'public_webhook' || 'preview_webhook'] }}
+          webhook: ${{ secrets[env.IS_PREVIEW == 'false' && 'public_webhook' || 'preview_webhook'] }}
           payload-file-path: ${{ runner.temp }}/community.json
+      - name: Send Discord announcement
+        if: inputs.platform == 'discord'
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets[env.IS_PREVIEW == 'false' && 'public_webhook' || 'preview_webhook'] }}
+        run: node .github/discord/release.mjs < "$RUNNER_TEMP/announcement.json"
