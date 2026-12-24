@@ -127,7 +127,10 @@ test('Slack defaults to a preview and passes channel routing separately from sel
   assert.deepEqual(Object.keys(slack.on), ['workflow_dispatch']);
   const { operation } = slack.on.workflow_dispatch.inputs;
   assert.equal(operation.default, 'slack-preview');
-  assert.deepEqual(operation.options, ['slack-preview', 'slack-resend']);
+  const options = ['slack-preview', 'slack-resend'];
+  if (name === 'homey')
+    options.push('preview', 'community-preview', 'discord-preview', 'forum-preview');
+  assert.deepEqual(operation.options, options);
 
   const { steps } = slack.jobs.notify;
   const select = step(steps, 'node .github/slack/announcement.mjs');

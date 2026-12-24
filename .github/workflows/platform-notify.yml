@@ -1,0 +1,111 @@
+name: Request a Developer Platform notification
+on:
+  workflow_call:
+    inputs:
+      operation:
+        type: string
+        required: true
+      release_tag:
+        type: string
+        required: true
+    secrets:
+      HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN:
+        required: true
+    outputs:
+      run_id:
+        value: ${{ jobs.dispatch.outputs.run_id }}
+      slack:
+        value: ${{ jobs.dispatch.outputs.slack }}
+      discord:
+        value: ${{ jobs.dispatch.outputs.discord }}
+
+permissions: {}
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      run_id: ${{ steps.request.outputs.run_id }}
+      slack: ${{ steps.request.outputs.slack }}
+      discord: ${{ steps.request.outputs.discord }}
+    steps:
+      - name: Request notification and wait for the result
+        id: request
+        env:
+          GH_TOKEN: ${{ secrets.HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN }}
+          OPERATION: ${{ inputs.operation }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          PREVIEW_REF: ${{ vars.HOMEY_PLATFORM_PREVIEW_REF || 'master' }}
+        run: |
+          set -euo pipefail
+          case "$GITHUB_REPOSITORY" in
+            athombv/node-homey) product=homey ;;
+            athombv/node-homey-api) product=homey-api ;;
+            athombv/node-homey-mcp) product=@homey/mcp ;;
+            *) exit 1 ;;
+          esac
+          case "$OPERATION" in
+            validate|release)
+              [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/production ]] || exit 1
+              ref=master ;;
+            preview|community-preview|discord-preview|forum-preview)
+              [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] || exit 1
+              ref="$PREVIEW_REF" ;;
+            *) exit 1 ;;
+          esac
+          repo=athombv/homey-developer-platform
+          run_id="$(gh api --method POST "repos/$repo/actions/workflows/dashboard.yml/dispatches" \
+            -H "X-GitHub-Api-Version: 2026-03-10" -f "ref=$ref" \
+            -f "inputs[product]=$product" -f "inputs[operation]=$OPERATION" \
+            -f "inputs[release_tag]=$RELEASE_TAG" -f "inputs[source_run_id]=$GITHUB_RUN_ID" \
+            --jq .workflow_run_id)"
+          [[ "$run_id" =~ ^[0-9]+$ ]] || exit 1
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "[Developer Platform run $run_id](https://github.com/$repo/actions/runs/$run_id)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Waiting for Developer Platform run $run_id"
+
+          # Retry reads only. A second dispatch could send another preview.
+          read_platform_run() {
+            local delay response
+            for delay in 0 2 4 8; do
+              if (( delay > 0 )); then sleep "$delay"; fi
+              # gh may print an error body on stdout. Only return successful reads.
+              if response="$(gh api "$@")"; then
+                printf '%s\n' "$response"
+                return 0
+              fi
+            done
+            echo "::error::Failed to read platform run $run_id after four attempts. Inspect it before retrying." >&2
+            return 1
+          }
+
+          run="repos/$repo/actions/runs/$run_id"
+          for _ in {1..100}; do
+            result="$(read_platform_run "$run" --jq '.conclusion // "pending"')"
+            [[ "$result" == pending ]] || break
+            sleep 15
+          done
+          if [[ "$result" == pending ]]; then
+            echo "::error::Timed out. Check platform run $run_id before retrying."
+            exit 1
+          fi
+          jobs="$(read_platform_run "$run/jobs?filter=latest&per_page=100")"
+          missing=false
+          for channel in Slack Discord; do
+            status="$(jq -r --arg channel "$channel" '
+              [.jobs[] | select(.name | startswith($channel + " / ")) |
+               select(.conclusion != "skipped") |
+               select(.name | endswith("#release-test") or endswith("#developers")) |
+               (.name | split(" / ") | last) + " " + .conclusion] | first // "skipped"' <<< "$jobs")"
+            echo "${channel,,}=$status" >> "$GITHUB_OUTPUT"
+            echo "- $channel $status" >> "$GITHUB_STEP_SUMMARY"
+            case "$OPERATION/$channel" in
+              preview/*|release/*|community-preview/Slack|discord-preview/Discord)
+                if [[ "$status" != *" success" ]]; then missing=true; fi ;;
+            esac
+          done
+          if [[ "$result" != success || "$missing" == true ]]; then
+            echo "::error::Platform run $run_id ended with $result. Inspect delivery receipts and re-run failed jobs there."
+            exit 1
+          fi
