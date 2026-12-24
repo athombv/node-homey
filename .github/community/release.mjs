@@ -1,8 +1,45 @@
 import { readFileSync } from 'node:fs';
 
-const { name: packageName } = JSON.parse(
-  readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
-);
+function defaultPackageName() {
+  const manifest = new URL('../../package.json', import.meta.url);
+  return JSON.parse(readFileSync(manifest, 'utf8')).name;
+}
+
+function product(packageName) {
+  switch (packageName) {
+    case 'homey':
+      return {
+        name: 'Homey CLI',
+        action: 'Install',
+        command: 'npm install --global',
+        question:
+          'Which CLI command did you try, and what changed in your app development workflow?',
+      };
+    case 'homey-api':
+      return {
+        name: 'Homey API',
+        action: 'Install',
+        command: 'npm install',
+        question: 'Which API call did you try, and did you need to change your integration?',
+      };
+    case '@homey/mcp':
+      return {
+        name: 'Homey MCP',
+        action: 'Launch',
+        command: 'npx --yes',
+        question: 'Which MCP tool did you try, and what did you expect it to return?',
+      };
+    default:
+      throw new Error(`Unsupported release package: ${packageName}`);
+  }
+}
+
+function forumNotes(body) {
+  // GitHub authors may have unrelated namesakes on the forum. Keep code examples intact.
+  return body.replace(/(`+)[\s\S]*?\1|~~~[\s\S]*?~~~|(?<![\w/])@(?=[\w-])/g, (match) => {
+    return match === '@' ? '&#64;' : match;
+  });
+}
 
 function releaseNotes({ body: notes, githubUrl }, limit) {
   if (notes.length <= limit) {
@@ -17,13 +54,31 @@ function releaseNotes({ body: notes, githubUrl }, limit) {
   return notes.slice(0, lastLine > end / 2 ? lastLine : end).trimEnd() + suffix;
 }
 
-export function render(release, { platform, isPreview }) {
+export function render(release, { platform, isPreview, packageName = defaultPackageName() }) {
   const { githubUrl } = release;
   const version = release.tagName.slice(1);
-  const title = `Homey CLI ${release.tagName}`;
+  const details = product(packageName);
+  const title = `${details.name} ${release.tagName}`;
   const heading = isPreview ? `🧪 Preview: ${title}` : `🚀 ${title} released`;
   const npmUrl = `https://www.npmjs.com/package/${packageName}/v/${version}`;
-  const command = `npm install --global ${packageName}@${version}`;
+  const command = `${details.command} ${packageName}@${version}`;
+
+  if (platform === 'forum') {
+    const links = [`[View on npm](${npmUrl})`];
+    if (githubUrl) {
+      links.unshift(`[GitHub Release](${githubUrl})`);
+    }
+
+    return (
+      [
+        `## ${title}`,
+        forumNotes(release.body),
+        `**${details.action}**\n\n\`\`\`sh\n${command}\n\`\`\``,
+        links.join(' · '),
+        details.question,
+      ].join('\n\n') + '\n'
+    );
+  }
 
   if (platform === 'discord') {
     return {
@@ -35,7 +90,7 @@ export function render(release, { platform, isPreview }) {
           color: isPreview ? 0xf0ad32 : 0x0082fa,
           description: releaseNotes(release, 4096),
           fields: [
-            { name: 'Install', value: `\`\`\`sh\n${command}\n\`\`\`` },
+            { name: details.action, value: `\`\`\`sh\n${command}\n\`\`\`` },
             githubUrl
               ? {
                   name: 'Links',
@@ -49,7 +104,7 @@ export function render(release, { platform, isPreview }) {
   }
 
   if (platform !== 'slack') {
-    throw new Error('Expected slack or discord.');
+    throw new Error('Expected slack, discord or forum.');
   }
   const buttons = [];
   if (githubUrl) {
@@ -71,7 +126,11 @@ export function render(release, { platform, isPreview }) {
       { type: 'divider' },
       {
         type: 'section',
-        text: { type: 'mrkdwn', verbatim: true, text: `*Install*\n\`\`\`${command}\`\`\`` },
+        text: {
+          type: 'mrkdwn',
+          verbatim: true,
+          text: `*${details.action}*\n\`\`\`${command}\`\`\``,
+        },
       },
       { type: 'actions', elements: buttons },
     ],
@@ -84,5 +143,5 @@ if (import.meta.main) {
     platform: process.env.PLATFORM,
     isPreview: process.env.IS_PREVIEW !== 'false',
   });
-  process.stdout.write(JSON.stringify(payload));
+  process.stdout.write(typeof payload === 'string' ? payload : JSON.stringify(payload));
 }

@@ -153,7 +153,7 @@ prerelease text. The message includes install instructions and links.
 A beta preview needs the tag and a GitHub draft or published prerelease.
 A resend needs published notes and the current npm version.
 
-To send a message manually, open **Actions → 📦 Release - Slack and Discord Notifications** on
+To send a message manually, open **Actions → 📦 Release - Notifications** on
 `develop`. For internal messages, leave `release_tag` blank for the current production release. Enter
 `vX.Y.Z-alpha.N` or `vX.Y.Z-beta.N` to select a prerelease. This workflow never
 publishes a package or changes Git.
@@ -175,6 +175,22 @@ Internal Slack messages use the `SLACK_HOMEY_GITHUB_APP` secret and the channel 
 and `SLACK_TESTING_HOMEY_DEVELOPER_PLATFORM_CHANNEL_ID`.
 
 ### Homey Community
+
+Choose `forum-preview` in **Release - Notifications** to render a published
+stable release in the run summary and download `forum.md` for seven days.
+The draft is visible to anyone who can read the workflow run. This operation
+does not post to the forum or send a Slack or Discord message.
+
+Automatic community jobs record delivery on the release tag commit for
+each platform and channel. The summary distinguishes `#release-test` from
+`#developers`. A successful receipt skips repeat delivery. An unresolved
+receipt blocks another send until an operator checks the channel. Manual
+previews remain repeatable. Follow the [delivery recovery guide](https://github.com/athombv/homey-developer-platform/blob/master/docs/community-notifications.md)
+before retrying an uncertain send.
+
+The shared runtime and workflow are managed by `homey-developer-platform`.
+Use its `scripts/sync-community.mjs` to update the files listed in
+`.github/community/source.json`. The tests detect local changes to those files.
 
 Before publishing a stable version to npm, the workflow checks that the GitHub
 Release contains more than headings and private links. Add a description of

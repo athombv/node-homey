@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,6 +18,59 @@ function workflow(file) {
 const communityWorkflow = workflow('community-release');
 const { announce } = communityWorkflow.jobs;
 const { community, discord, report } = workflow('publish-package-npm').jobs;
+
+test('the installed community workflow and runtime match their shared source manifest', () => {
+  const root = new URL('../', import.meta.url);
+  const manifest = JSON.parse(readFileSync(new URL('.github/community/source.json', root), 'utf8'));
+  assert.equal(manifest.source, 'athombv/homey-developer-platform/community');
+  assert.equal(Object.keys(manifest.files).length, 5);
+  for (const [file, digest] of Object.entries(manifest.files)) {
+    const bytes = readFileSync(new URL(file, root));
+    assert.equal(
+      createHash('sha256').update(bytes).digest('hex'),
+      digest,
+      `Re-sync ${file} from homey-developer-platform`,
+    );
+  }
+});
+
+test('automated delivery reserves the destination before sending and reports it separately', () => {
+  const { forum, community: preview, discord: discordPreview } = workflow('release-slack').jobs;
+  assert.equal(forum.if, "inputs.operation == 'forum-preview'");
+  assert.equal(forum.with.platform, 'forum');
+  assert.equal(forum.uses, community.uses);
+  assert.equal(forum.secrets, undefined);
+  for (const job of [forum, preview, discordPreview]) {
+    assert.deepEqual(job.permissions, { contents: 'read' });
+  }
+  for (const job of [community, discord]) {
+    assert.deepEqual(job.permissions, { contents: 'read', statuses: 'write' });
+  }
+
+  assert.match(announce.concurrency.group, /inputs\.release_tag/);
+  assert.match(announce.concurrency.group, /inputs\.platform/);
+  assert.equal(announce.concurrency['cancel-in-progress'], false);
+  const reserve = announce.steps.find((step) => {
+    return step.id === 'reserve';
+  });
+  const confirm = announce.steps.find((step) => {
+    return step.id === 'confirm';
+  });
+  assert.equal(reserve.if, "inputs.platform != 'forum'");
+  assert.match(reserve.run, /delivery\.mjs begin/);
+  assert.equal(confirm.if, "steps.reserve.outputs.send == 'true'");
+  assert.match(confirm.run, /delivery\.mjs finish/);
+  assert.equal(confirm.env.DELIVERY_SHA, '${{ steps.reserve.outputs.sha }}');
+  assert.equal(confirm.env.DISCORD_MESSAGE_ID, '${{ steps.discord.outputs.message_id }}');
+  assert.equal(announce.outputs.destination, '${{ steps.route.outputs.destination }}');
+  const summary = report.steps.find((step) => {
+    return step.env?.COMMUNITY;
+  });
+  assert.match(summary.env.COMMUNITY, /needs\.community\.outputs\.destination/);
+  assert.match(summary.env.DISCORD, /needs\.discord\.outputs\.destination/);
+  assert.match(summary.env.COMMUNITY, /needs\.community\.outputs\.delivery/);
+  assert.match(summary.env.DISCORD, /needs\.discord\.outputs\.delivery/);
+});
 
 test('only verified production uploads on latest can reach the public webhook', () => {
   assert.deepEqual(community.needs, ['availability', 'publish']);
@@ -74,7 +128,8 @@ test('each manual community preview has only its private webhook and skips inter
   const send = announce.steps.find((step) => {
     return step.uses?.startsWith('slackapi/');
   });
-  assert.equal(send.if, "inputs.platform == 'slack'");
+  assert.equal(send.if, "inputs.platform == 'slack' && steps.reserve.outputs.send == 'true'");
+  assert.equal(send.with.retries, '0');
   assert.equal(send.with['webhook-type'], 'incoming-webhook');
   assert.match(
     send.with.webhook,
@@ -83,7 +138,10 @@ test('each manual community preview has only its private webhook and skips inter
   const sendDiscord = announce.steps.find((step) => {
     return step.run?.includes('.github/community/discord.mjs');
   });
-  assert.equal(sendDiscord.if, "inputs.platform == 'discord'");
+  assert.equal(
+    sendDiscord.if,
+    "inputs.platform == 'discord' && steps.reserve.outputs.send == 'true'",
+  );
   assert.equal(sendDiscord.env.DISCORD_WEBHOOK_URL, send.with.webhook);
 });
 
@@ -118,7 +176,7 @@ test('community messages use published stable notes and inherit the webhook iden
   const format = announce.steps.find((step) => {
     return step.run?.includes('community/release.mjs');
   });
-  assert.equal(format.env.PLATFORM, '${{ inputs.platform }}');
+  assert.equal(announce.env.PLATFORM, '${{ inputs.platform }}');
 
   function prepare(tag, platform, event = 'push', visibility = 'private') {
     writeFileSync(join(dir, 'releases.json'), JSON.stringify([[release]]));
@@ -127,6 +185,7 @@ test('community messages use published stable notes and inherit the webhook iden
       env: {
         PATH: `${dir}:${process.env.PATH}`,
         RUNNER_TEMP: dir,
+        GITHUB_STEP_SUMMARY: join(dir, 'summary.md'),
         GITHUB_REPOSITORY: 'athombv/node-homey',
         GITHUB_EVENT_NAME: event,
         VISIBILITY: visibility,
@@ -136,6 +195,9 @@ test('community messages use published stable notes and inherit the webhook iden
       },
       stdio: 'pipe',
     });
+    if (platform === 'forum') {
+      return readFileSync(join(dir, 'forum.md'), 'utf8');
+    }
     return JSON.parse(readFileSync(join(dir, 'community.json'), 'utf8'));
   }
 
@@ -168,6 +230,11 @@ test('community messages use published stable notes and inherit the webhook iden
   assert.equal(discord.embeds[0].description, slack.blocks[1].text);
   assert.equal(discord.embeds[0].url, slack.blocks[4].elements[0].url);
   assert.ok(discord.embeds[0].fields[0].value.includes('npm install --global homey@4.6.2'));
+  const forumDraft = prepare(tagName, 'forum', 'workflow_dispatch');
+  assert.ok(forumDraft.includes(npmButton.url));
+  assert.ok(forumDraft.includes('Improved documentation.'));
+  assert.ok(!forumDraft.includes('github.com/athombv/'));
+  assert.ok(prepare(tagName, 'forum', 'workflow_dispatch', 'public').includes(release.html_url));
   const publicSlack = prepare(tagName, 'slack', 'push', 'public');
   assert.equal(publicSlack.blocks[1].text, release.body);
   assert.equal(publicSlack.blocks[4].elements[0].url, release.html_url);

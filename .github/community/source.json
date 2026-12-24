@@ -1,0 +1,11 @@
+{
+  "source": "athombv/homey-developer-platform/community",
+  "update": "node scripts/sync-community.mjs <product-checkout>",
+  "files": {
+    ".github/workflows/community-release.yml": "7c8886674a6e3106723011c72f2a1932a38ebf648a8e68f4546b31c5f3d470b1",
+    ".github/community/delivery.mjs": "d5b9fb4f5f20b715f4f34a53cb1ae8fa25d05fe638912007d1e5c6498e45b721",
+    ".github/community/discord.mjs": "f56fa3ff8c611c6b3817c11d97093456db9dcf06a604c4ae2cbfa20c85c270a5",
+    ".github/community/notes.mjs": "c645398b0bd2aadf0955f4fc8941e82b431925275ad5b93ea6d9baf1291de942",
+    ".github/community/release.mjs": "76cb54245a98117321a60aa2ad8c4fe2183e9618be4f3bf186c1709e1c0e620f"
+  }
+}

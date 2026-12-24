@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 
 export async function send(webhook, payload, request = fetch) {
   if (!/^https:\/\/discord\.com\/api\/(?:v\d+\/)?webhooks\/\d+\/[\w.-]+$/.test(webhook)) {
@@ -26,13 +26,17 @@ export async function send(webhook, payload, request = fetch) {
   }
 
   const message = await response.json();
-  if (!message.id || !message.channel_id) {
+  if (!/^\d+$/.test(message?.id) || !/^\d+$/.test(message?.channel_id)) {
     throw new Error('Discord did not confirm delivery. Check the channel before retrying.');
   }
   console.log(`Discord confirmed message ${message.id} in channel ${message.channel_id}.`);
+  return message.id;
 }
 
 if (import.meta.main) {
   const payload = JSON.parse(readFileSync(0, 'utf8'));
-  await send(process.env.DISCORD_WEBHOOK_URL, payload);
+  const messageId = await send(process.env.DISCORD_WEBHOOK_URL, payload);
+  if (process.env.GITHUB_OUTPUT) {
+    appendFileSync(process.env.GITHUB_OUTPUT, `message_id=${messageId}\n`);
+  }
 }

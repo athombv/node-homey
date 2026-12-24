@@ -1,11 +1,11 @@
-name: 📦 Release - Slack and Discord Notifications
+name: 📦 Release - Notifications
 
 on:
   workflow_dispatch:
     inputs:
       operation:
         type: choice
-        description: Preview or resend on internal Slack, or preview on community Slack or Discord
+        description: Internal Slack preview or resend, private community preview, or forum Markdown draft
         required: true
         default: slack-preview
         options:
@@ -13,6 +13,7 @@ on:
           - slack-resend
           - community-preview
           - discord-preview
+          - forum-preview
       release_tag:
         type: string
         description: Git tag (defaults to production internally or the latest published release for community previews)
@@ -42,6 +43,16 @@ jobs:
       release_tag: ${{ inputs.release_tag }}
     secrets:
       preview_webhook: ${{ secrets.DISCORD_HOMEY_COMMUNITY_RELEASE_TEST_WEBHOOK_URL }}
+
+  forum:
+    name: Prepare forum draft
+    if: inputs.operation == 'forum-preview'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/community-release.yml
+    with:
+      platform: forum
+      release_tag: ${{ inputs.release_tag }}
 
   notify:
     if: github.ref == 'refs/heads/develop' && (inputs.operation == 'slack-preview' || inputs.operation == 'slack-resend')

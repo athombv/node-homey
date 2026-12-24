@@ -12,6 +12,43 @@ function repositoryVisibility(repository) {
   return result.stdout.trim();
 }
 
+function stripComments(markdown) {
+  // GitHub hides HTML comments in prose. In code examples they are visible text.
+  const inline = /\\`|(?<!`)(`+)(?!`)[^\r\n]*?(?<!`)\1(?!`)/;
+  const block = /^ {0,3}(`{3,}(?!`)(?=[^`\r\n]*$)|~{3,})(.*)/;
+  const marker = new RegExp(`${inline.source}|${block.source}|<!--`, 'gm');
+  let fence;
+  let result = '';
+  let start = 0;
+
+  for (let match = marker.exec(markdown); match; match = marker.exec(markdown)) {
+    const [token, , delimiter, info] = match;
+    if (fence) {
+      if (delimiter?.startsWith(fence) && !info.trim()) {
+        fence = undefined;
+      }
+      continue;
+    }
+    if (delimiter) {
+      fence = delimiter;
+      continue;
+    }
+    if (token !== '<!--') {
+      continue;
+    }
+
+    result += markdown.slice(start, match.index);
+    const end = markdown.indexOf('-->', match.index + token.length);
+    if (end === -1) {
+      return result;
+    }
+    start = end + 3;
+    marker.lastIndex = start;
+  }
+
+  return result + markdown.slice(start);
+}
+
 export function communityRelease(release, repository, visibility = repositoryVisibility) {
   // Check each linked repository independently, once per announcement.
   const owner = repository.split('/')[0].toLowerCase();
@@ -28,7 +65,7 @@ export function communityRelease(release, repository, visibility = repositoryVis
     return repositories.get(key);
   }
 
-  const repoUrl = String.raw`https?://github\.com/([\w-]+/[\w.-]*[\w-])(?:[/?#][^\s)>|]*)?`;
+  const repoUrl = String.raw`https?://(?:github\.com|raw\.githubusercontent\.com)/([\w-]+/[\w.-]*[\w-])(?:[/?#][^\s)>|\x60]*)?`;
   const markdownLink = new RegExp(
     String.raw`!?\[([^\]\n]*)\]\(<?${repoUrl}>?(?:\s+"[^"]*")?\)`,
     'gi',
@@ -43,7 +80,7 @@ export function communityRelease(release, repository, visibility = repositoryVis
     return /^full changelog$/i.test(label) ? '' : label;
   }
 
-  const body = release.body
+  const body = stripComments(release.body)
     .replace(markdownLink, linkLabel)
     .replace(autoLink, (match, name, label = '') => {
       return linkLabel(match, label, name);

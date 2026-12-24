@@ -374,6 +374,7 @@ jobs:
       needs.availability.result == 'success' && needs.publish.outputs.dist_tag == 'latest' }}
     permissions:
       contents: read
+      statuses: write
     uses: ./.github/workflows/community-release.yml
     with:
       platform: slack
@@ -391,6 +392,7 @@ jobs:
       needs.availability.result == 'success' && needs.publish.outputs.dist_tag == 'latest' }}
     permissions:
       contents: read
+      statuses: write
     uses: ./.github/workflows/community-release.yml
     with:
       platform: discord
@@ -425,8 +427,8 @@ jobs:
           WAIT_SECONDS: ${{ needs.availability.outputs.seconds }}
           DEPLOYMENT: ${{ needs.deployment.result }}
           ANNOUNCEMENT: ${{ needs.announcement.result }}
-          COMMUNITY: ${{ needs.community.result }}
-          DISCORD: ${{ needs.discord.result }}
+          COMMUNITY: ${{ needs.community.outputs.delivery || needs.community.result }} ${{ needs.community.outputs.destination }}
+          DISCORD: ${{ needs.discord.outputs.delivery || needs.discord.result }} ${{ needs.discord.outputs.destination }}
           DASHBOARD: ${{ needs.dashboard.result }}
           DASHBOARD_RUN: ${{ needs.dashboard.outputs.run_id }}
           ANNOUNCE: ${{ needs.publish.outputs.announce }}
