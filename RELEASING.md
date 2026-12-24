@@ -119,7 +119,7 @@ preparation links to GitHub Releases and the promotion PR.
 After a new upload, **Verify the npm tag and download** waits up to ten minutes
 for the selected npm tag to point to the uploaded version. It checks the registry
 metadata, downloads the tarball and compares its SHA-512 digest with the file
-that was uploaded. Only then do the Slack jobs and dashboard refresh start.
+that was uploaded. Only then do notifications and the dashboard refresh start.
 **Summarize release delivery** records the upload, verification time, notifications
 and dashboard result, including skipped or failed jobs.
 
@@ -139,7 +139,9 @@ workflow on `master`. The dispatch job uses the existing organization bot
 credential and does not check out code. It links to the exact dashboard run in
 the Actions summary and waits up to 30 minutes for that run to succeed.
 
-## Slack notifications
+## Slack and Discord notifications
+
+### Internal Slack
 
 Each verified new npm upload sends a one-line deployment notice to
 `#development-notifications`. Dry runs, branch builds and retries that skip
@@ -153,8 +155,8 @@ prerelease text. The message includes install instructions and links.
 A beta preview needs the tag and a GitHub draft or published prerelease.
 A resend needs published notes and the current npm version.
 
-To send a message manually, open **Actions → 📦 Release - Slack Notifications** on
-`develop`. Leave `release_tag` blank for the current production release. Enter
+To send a message manually, open **Actions → 📦 Release - Notifications** on
+`develop`. For internal messages, leave `release_tag` blank for the current production release. Enter
 `vX.Y.Z-alpha.N` or `vX.Y.Z-beta.N` to select a prerelease. This workflow never
 publishes a package or changes Git.
 
@@ -168,13 +170,78 @@ announce a published prerelease. Check for an existing message first because
 each dispatch sends a new one. The legacy `4.6.5` beta lacks a `-beta.N` suffix
 and cannot be announced as a prerelease.
 
-The workflow uses the `SLACK_HOMEY_GITHUB_APP` secret and the channel IDs in
+Internal Slack messages use the `SLACK_HOMEY_GITHUB_APP` secret and the channel IDs in
 `SLACK_DEVELOPMENT_SLACK_TEST_CHANNEL_ID`, `SLACK_DEVELOPMENT_NOTIFICATIONS_CHANNEL_ID`
 and `SLACK_TESTING_HOMEY_DEVELOPER_PLATFORM_CHANNEL_ID`.
 
+### Homey Community
+
+In **Actions → 📦 Release - Notifications** on `develop`, set `release_tag` to
+a published stable tag or leave it blank for the latest eligible
+GitHub Release. Choose the preview operation for the intended destination.
+
+| Operation           | Result                                                                                                 |
+| ------------------- | ------------------------------------------------------------------------------------------------------ |
+| `preview`           | Labeled messages in both private `#release-test` channels                                              |
+| `community-preview` | Slack `#release-test` only                                                                             |
+| `discord-preview`   | Discord `#release-test` only                                                                           |
+| `forum-preview`     | Draft in the private platform run summary and a downloadable `forum.md` for seven days. Sends nothing. |
+
+This repository calls [Developer Platform](https://github.com/athombv/homey-developer-platform/actions/workflows/dashboard.yml)
+(`dashboard.yml`) with the package name `homey`, operation and tag.
+The organization bot dispatches the request and waits for the private platform
+run. The release summary links to that run and reports Slack and Discord
+separately. A platform failure or timeout fails the requesting job. If it times
+out, inspect the linked run before retrying.
+
+Only pushes to `production` can request `validate` and `release` from this
+repository. Both run on the platform's `master` branch. Previews default to
+`master` and can use `HOMEY_PLATFORM_PREVIEW_REF` to test a platform branch.
+
+1. Before publishing a stable version from `production`, `validate` checks the
+   published GitHub Release without sending messages. If the notes contain only
+   headings or private links, add a description and rerun the failed job.
+   Publication requires a successful check.
+2. After a new upload passes **Verify the npm tag and download**, `release`
+   includes the production run ID. The platform verifies the source run, tagged
+   contents, npm `latest` and tarball integrity before its independent Slack
+   and Discord jobs send the notes and install command. Alphas, betas and dry
+   runs skip these community steps.
+
+Community messages include GitHub links only for repositories confirmed public.
+The platform checks each linked repository separately. Public delivery defaults
+to off. Each platform uses private `#release-test` unless its central variable
+(`SLACK_PUBLIC_PACKAGES` or `DISCORD_PUBLIC_PACKAGES`) lists `homey` among
+the comma-separated packages enabled for `#developers`. Manual previews always
+stay private.
+
+Internal Slack keeps its original notes and links. The `dashboard` operation
+refreshes the topic and pinned message independently.
+
+#### Recover a partial delivery
+
+Open the linked platform run from the release summary. Check the result and
+destination for each channel. If Slack succeeded and Discord failed, check
+Discord for the message before retrying. An unconfirmed receipt blocks another
+send until a maintainer [reconciles the receipt](https://github.com/athombv/homey-developer-platform/blob/master/docs/community-notifications.md).
+Mark it delivered if the message exists, or failed only after confirming it
+was never posted.
+
+Use **Re-run failed jobs** on the original platform run while its announcement
+artifact is available (up to 14 days). **Re-run all jobs** restores the original
+announcement and destinations from the private platform check. Both paths skip
+confirmed deliveries and stop if a verified release tag has moved.
+No npm upload is needed. The original product run keeps its recorded result.
+
+Retrying this repository's notification job starts a new platform run and
+recalculates destinations. Check the current routing first. Automatic delivery
+skips channels already confirmed for the same package and tag. For previews,
+duplicate protection applies only within the original platform run. Starting
+a new preview deliberately sends again.
+
 ### Preview locally without posting
 
-The publish workflow and local previews use the same [message layout](.github/slack/release.mjs).
+The Slack publish workflow and local previews use the same [message layout](.github/slack/release.mjs).
 With Node.js 24 and GitHub CLI signed in to an account with access to
 [athombv/gh-athom](https://github.com/athombv/gh-athom), install the extension once and try a
 bundled example from this checkout.
@@ -202,12 +269,13 @@ All public channels compare the packed tarball's SHA-512 integrity with npm. Rer
 a publish skips an identical package and leaves the npm tags untouched. Conflicting
 contents and registry errors stop the workflow. Allow time for npm to process an upload.
 
-If the upload succeeded and only verification or delivery failed, open the original
-run and retry the failed job. Retrying verification also runs its dependent jobs.
+If a community message failed, [recover the affected channel](#recover-a-partial-delivery).
+For verification or internal delivery failures, retry the failed job on the
+original run. Retrying verification also runs its dependent jobs.
 This leaves the upload untouched. For a timeout, first confirm that the npm tag
 has caught up. For a digest mismatch, investigate the package before retrying.
-Check Slack for duplicate messages before retrying a notification. To retry just
-the dashboard, use the manual dashboard refresh above.
+Check internal Slack before retrying a notification. To retry just the dashboard,
+use the manual dashboard refresh above.
 
 For an interrupted alpha publication, **Re-run all jobs** on the original run to
 reuse the version and source commit. If publication succeeded and tagging failed,

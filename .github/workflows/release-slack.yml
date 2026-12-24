@@ -1,26 +1,43 @@
-name: 📦 Release - Slack Notifications
+name: 📦 Release - Notifications
 
 on:
   workflow_dispatch:
     inputs:
       operation:
         type: choice
-        description: Preview in development-slack-test or send an announcement to testing-homey-developer-platform
+        description: Use preview for both private chat channels, community-preview for Slack, or forum-preview for a draft
         required: true
         default: slack-preview
         options:
           - slack-preview
           - slack-resend
+          - preview
+          - community-preview
+          - discord-preview
+          - forum-preview
       release_tag:
         type: string
-        description: Git tag (default production, specify vX.Y.Z-alpha.N or vX.Y.Z-beta.N for a prerelease)
+        description: Git tag (defaults to production internally or the latest published release for community previews)
         required: false
 
 permissions: {}
 
 jobs:
+  community:
+    name: Preview community notifications
+    if: >-
+      inputs.operation == 'preview' || inputs.operation == 'community-preview' ||
+      inputs.operation == 'discord-preview' || inputs.operation == 'forum-preview'
+    permissions: {}
+    uses: ./.github/workflows/platform-notify.yml
+    with:
+      operation: ${{ inputs.operation }}
+      release_tag: ${{ inputs.release_tag }}
+    secrets:
+      HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN: ${{ secrets.HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN }}
+
   notify:
-    if: github.ref == 'refs/heads/develop'
+    if: github.ref == 'refs/heads/develop' && (inputs.operation == 'slack-preview' || inputs.operation == 'slack-resend')
     # GitHub requires push access to see draft releases in a preview.
     permissions:
       contents: write
