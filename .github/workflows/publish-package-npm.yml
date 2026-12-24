@@ -214,10 +214,25 @@ jobs:
         id: package
         run: node scripts/promoted-release.mjs check
 
+  validation:
+    name: Validate stable community announcement
+    needs: eligibility
+    if: github.ref == 'refs/heads/production' && needs.eligibility.outputs.dist_tag == 'latest'
+    permissions: {}
+    uses: ./.github/workflows/platform-notify.yml
+    with:
+      operation: validate
+      release_tag: v${{ needs.eligibility.outputs.version }}
+    secrets:
+      HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN: ${{ secrets.HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN }}
+
   publish:
     name: Publish to npm
-    needs: eligibility
-    if: needs.eligibility.outputs.dist_tag != ''
+    needs: [eligibility, validation]
+    if: >-
+      github.event_name == 'push' && !cancelled() && needs.eligibility.result == 'success' &&
+      needs.eligibility.outputs.dist_tag != '' &&
+      (github.ref != 'refs/heads/production' || needs.validation.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -367,40 +382,18 @@ jobs:
           payload-file-path: ${{ runner.temp }}/slack-release-notification.json
 
   community:
-    name: Announce stable CLI release in Homey Community Slack
+    name: Announce verified stable release
     needs: [availability, publish]
     if: >-
       ${{ !cancelled() && github.ref == 'refs/heads/production' &&
       needs.availability.result == 'success' && needs.publish.outputs.dist_tag == 'latest' }}
-    permissions:
-      contents: read
-      statuses: write
-    uses: ./.github/workflows/community-release.yml
+    permissions: {}
+    uses: ./.github/workflows/platform-notify.yml
     with:
-      platform: slack
-      public_enabled: ${{ vars.SLACK_HOMEY_COMMUNITY_PUBLIC == 'true' }}
+      operation: release
       release_tag: v${{ needs.availability.outputs.version }}
     secrets:
-      preview_webhook: ${{ secrets.SLACK_HOMEY_COMMUNITY_RELEASE_TEST_WEBHOOK_URL }}
-      public_webhook: ${{ secrets.SLACK_HOMEY_COMMUNITY_DEVELOPERS_WEBHOOK_URL }}
-
-  discord:
-    name: Announce stable CLI release in Homey Community Discord
-    needs: [availability, publish]
-    if: >-
-      ${{ !cancelled() && github.ref == 'refs/heads/production' &&
-      needs.availability.result == 'success' && needs.publish.outputs.dist_tag == 'latest' }}
-    permissions:
-      contents: read
-      statuses: write
-    uses: ./.github/workflows/community-release.yml
-    with:
-      platform: discord
-      public_enabled: ${{ vars.DISCORD_HOMEY_COMMUNITY_PUBLIC == 'true' }}
-      release_tag: v${{ needs.availability.outputs.version }}
-    secrets:
-      preview_webhook: ${{ secrets.DISCORD_HOMEY_COMMUNITY_RELEASE_TEST_WEBHOOK_URL }}
-      public_webhook: ${{ secrets.DISCORD_HOMEY_COMMUNITY_DEVELOPERS_WEBHOOK_URL }}
+      HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN: ${{ secrets.HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN }}
 
   dashboard:
     name: Refresh Developer Platform dashboard
@@ -415,7 +408,7 @@ jobs:
 
   report:
     name: Summarize release delivery
-    needs: [alpha, publish, availability, deployment, announcement, community, discord, dashboard]
+    needs: [alpha, publish, availability, deployment, announcement, community, dashboard]
     if: ${{ !cancelled() && (needs.alpha.outputs.published_version != '' || needs.publish.outputs.published_version != '') }}
     runs-on: ubuntu-latest
     permissions: {}
@@ -427,8 +420,10 @@ jobs:
           WAIT_SECONDS: ${{ needs.availability.outputs.seconds }}
           DEPLOYMENT: ${{ needs.deployment.result }}
           ANNOUNCEMENT: ${{ needs.announcement.result }}
-          COMMUNITY: ${{ needs.community.outputs.delivery || needs.community.result }} ${{ needs.community.outputs.destination }}
-          DISCORD: ${{ needs.discord.outputs.delivery || needs.discord.result }} ${{ needs.discord.outputs.destination }}
+          COMMUNITY: ${{ needs.community.result }}
+          COMMUNITY_RUN: ${{ needs.community.outputs.run_id }}
+          SLACK: ${{ needs.community.outputs.slack || needs.community.result }}
+          DISCORD: ${{ needs.community.outputs.discord || needs.community.result }}
           DASHBOARD: ${{ needs.dashboard.result }}
           DASHBOARD_RUN: ${{ needs.dashboard.outputs.run_id }}
           ANNOUNCE: ${{ needs.publish.outputs.announce }}
@@ -439,6 +434,9 @@ jobs:
           fi
           if [[ "$GITHUB_REF_NAME" == testing && "$ANNOUNCE" != true ]]; then
             ANNOUNCEMENT="beta announcement disabled"
+          fi
+          if [[ "$COMMUNITY_RUN" =~ ^[0-9]+$ ]]; then
+            COMMUNITY="[$COMMUNITY](https://github.com/athombv/homey-developer-platform/actions/runs/$COMMUNITY_RUN)"
           fi
           if [[ "$DASHBOARD_RUN" =~ ^[0-9]+$ ]]; then
             DASHBOARD="[$DASHBOARD](https://github.com/athombv/homey-developer-platform/actions/runs/$DASHBOARD_RUN)"
@@ -458,7 +456,8 @@ jobs:
             echo "| npm tag and tarball integrity | $AVAILABILITY |"
             echo "| Deployment notice | $DEPLOYMENT |"
             echo "| Testing announcement | $ANNOUNCEMENT |"
-            echo "| Homey Community Slack | $COMMUNITY |"
+            echo "| Community notifications | $COMMUNITY |"
+            echo "| Homey Community Slack | $SLACK |"
             echo "| Homey Community Discord | $DISCORD |"
             echo "| Slack topic and dashboard | $DASHBOARD |"
           } >> "$GITHUB_STEP_SUMMARY"

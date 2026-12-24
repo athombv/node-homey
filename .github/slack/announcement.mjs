@@ -3,7 +3,6 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listReleases } from '../../scripts/changelog.mjs';
-import { communityRelease } from '../community/notes.mjs';
 
 const tagPattern =
   /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(alpha|beta)\.(?:0|[1-9]\d*))?$/;
@@ -173,17 +172,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const announce = announcePromotion(GITHUB_REF_NAME, version);
     if (announce) {
       const tag = `v${version}`;
-      const release = reviewedRelease(viewRelease(GITHUB_REPOSITORY, tag), tag);
-      if (GITHUB_REF_NAME === 'production') {
-        communityRelease(release, GITHUB_REPOSITORY);
-      }
+      reviewedRelease(viewRelease(GITHUB_REPOSITORY, tag), tag);
     }
     appendFileSync(process.env.GITHUB_OUTPUT, `announce=${announce}\n`);
-  } else if (command === 'published' || command === 'community') {
-    const release = reviewedRelease(viewRelease(GITHUB_REPOSITORY, RELEASE_TAG), RELEASE_TAG);
-    const announcement =
-      command === 'community' ? communityRelease(release, GITHUB_REPOSITORY) : release;
-    process.stdout.write(JSON.stringify(announcement));
+  } else if (command === 'published') {
+    const release = viewRelease(GITHUB_REPOSITORY, RELEASE_TAG);
+    process.stdout.write(JSON.stringify(reviewedRelease(release, RELEASE_TAG)));
   } else {
     process.stdout.write(JSON.stringify(await selectAnnouncement(process.env)));
   }

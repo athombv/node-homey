@@ -5,12 +5,13 @@ on:
     inputs:
       operation:
         type: choice
-        description: Internal Slack preview or resend, private community preview, or forum Markdown draft
+        description: Use preview for both private chat channels, community-preview for Slack, or forum-preview for a draft
         required: true
         default: slack-preview
         options:
           - slack-preview
           - slack-resend
+          - preview
           - community-preview
           - discord-preview
           - forum-preview
@@ -23,36 +24,17 @@ permissions: {}
 
 jobs:
   community:
-    if: inputs.operation == 'community-preview'
-    permissions:
-      contents: read
-    uses: ./.github/workflows/community-release.yml
+    name: Preview community notifications
+    if: >-
+      inputs.operation == 'preview' || inputs.operation == 'community-preview' ||
+      inputs.operation == 'discord-preview' || inputs.operation == 'forum-preview'
+    permissions: {}
+    uses: ./.github/workflows/platform-notify.yml
     with:
-      platform: slack
+      operation: ${{ inputs.operation }}
       release_tag: ${{ inputs.release_tag }}
     secrets:
-      preview_webhook: ${{ secrets.SLACK_HOMEY_COMMUNITY_RELEASE_TEST_WEBHOOK_URL }}
-
-  discord:
-    if: inputs.operation == 'discord-preview'
-    permissions:
-      contents: read
-    uses: ./.github/workflows/community-release.yml
-    with:
-      platform: discord
-      release_tag: ${{ inputs.release_tag }}
-    secrets:
-      preview_webhook: ${{ secrets.DISCORD_HOMEY_COMMUNITY_RELEASE_TEST_WEBHOOK_URL }}
-
-  forum:
-    name: Prepare forum draft
-    if: inputs.operation == 'forum-preview'
-    permissions:
-      contents: read
-    uses: ./.github/workflows/community-release.yml
-    with:
-      platform: forum
-      release_tag: ${{ inputs.release_tag }}
+      HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN: ${{ secrets.HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN }}
 
   notify:
     if: github.ref == 'refs/heads/develop' && (inputs.operation == 'slack-preview' || inputs.operation == 'slack-resend')
