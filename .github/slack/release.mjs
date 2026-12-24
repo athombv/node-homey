@@ -10,10 +10,7 @@ const sender = {
     'https://raw.githubusercontent.com/athombv/node-homey/38c39cefe7d0a162fa82a1ee1b16e64ad6715adc/assets/templates/app/widgets/public/homey-logo.png',
 };
 
-export function render(
-  release,
-  { isPreview = false, isCommunity = false, actor = 'homey-bot' } = {},
-) {
+export function render(release, { isPreview = false, actor = 'homey-bot' } = {}) {
   const packageVersion = release.tagName.replace(/^v/, '');
   const isPrerelease = /-(alpha|beta)\.\d+$/.test(packageVersion);
   const npmUrl = `https://www.npmjs.com/package/${packageName}/v/${packageVersion}`;
@@ -29,6 +26,10 @@ export function render(
     };
   }
 
+  const attribution = isPrerelease ? 'Announced by' : 'Published by';
+  const user = isPrerelease ? actor : release.author?.login || actor;
+  const repositoryUrl = release.url.split(/\/(?:releases\/tag|tree)\//)[0];
+  const repository = new URL(repositoryUrl).pathname.slice(1);
   const fallback = isPrerelease
     ? 'No prerelease notes were provided.'
     : 'No release notes were provided.';
@@ -39,13 +40,20 @@ export function render(
   const outcome = isPrerelease ? 'published to npm' : 'released';
   const heading = isPreview ? `🧪 Preview: ${title}` : `🚀 ${title} ${outcome}`;
 
-  const repositoryUrl = release.url.split(/\/(?:releases\/tag|tree)\//)[0];
-  const repository = new URL(repositoryUrl).pathname.slice(1);
-  const blocks = [{ type: 'header', text: { type: 'plain_text', text: heading, emoji: true } }];
-  if (!isCommunity) {
-    const attribution = isPrerelease ? 'Announced by' : 'Published by';
-    const user = isPrerelease ? actor : release.author?.login || actor;
-    blocks.push(
+  return {
+    ...sender,
+    text: isPreview
+      ? `[TEST] ${repository}: preview of the ${packageName}@${packageVersion} npm release notification. ${release.url}`
+      : `${repository}: ${packageName}@${packageVersion} was published to npm. ${release.url}`,
+    blocks: [
+      {
+        type: 'header',
+        text: {
+          type: 'plain_text',
+          text: heading,
+          emoji: true,
+        },
+      },
       {
         type: 'context',
         elements: [
@@ -56,49 +64,34 @@ export function render(
         ],
       },
       { type: 'divider' },
-    );
-  }
-  blocks.push(
-    {
-      type: 'markdown',
-      text: notes,
-    },
-    { type: 'divider' },
-    {
-      type: 'section',
-      text: {
-        type: 'mrkdwn',
-        verbatim: true,
-        text: `*Install*\n\`\`\`npm install --global ${packageName}@${packageVersion}\`\`\``,
+      {
+        type: 'markdown',
+        text: notes,
       },
-    },
-    {
-      type: 'actions',
-      elements: [
-        {
-          type: 'button',
-          text: { type: 'plain_text', text: 'GitHub Release' },
-          url: release.url,
+      { type: 'divider' },
+      {
+        type: 'section',
+        text: {
+          type: 'mrkdwn',
+          text: `*Install*\n\`\`\`npm install --global ${packageName}@${packageVersion}\`\`\``,
         },
-        {
-          type: 'button',
-          text: { type: 'plain_text', text: 'View on npm' },
-          url: npmUrl,
-        },
-      ],
-    },
-  );
-
-  if (isCommunity) {
-    return { text: `${heading} · ${npmUrl}`, unfurl_links: false, unfurl_media: false, blocks };
-  }
-
-  return {
-    ...sender,
-    text: isPreview
-      ? `[TEST] ${repository}: preview of the ${packageName}@${packageVersion} npm release notification. ${release.url}`
-      : `${repository}: ${packageName}@${packageVersion} was published to npm. ${release.url}`,
-    blocks,
+      },
+      {
+        type: 'actions',
+        elements: [
+          {
+            type: 'button',
+            text: { type: 'plain_text', text: 'GitHub Release' },
+            url: release.url,
+          },
+          {
+            type: 'button',
+            text: { type: 'plain_text', text: 'View on npm' },
+            url: npmUrl,
+          },
+        ],
+      },
+    ],
   };
 }
 
@@ -123,7 +116,6 @@ if (import.meta.main) {
   const release = JSON.parse(readFileSync(0, 'utf8'));
   const payload = render(release, {
     isPreview: process.env.SLACK_IS_PREVIEW === 'true',
-    isCommunity: process.argv[2] === 'community',
     actor: process.env.GITHUB_ACTOR,
   });
   process.stdout.write(JSON.stringify(payload));

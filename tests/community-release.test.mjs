@@ -4,15 +4,18 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
+import { communityRelease } from '../.github/community/notes.mjs';
+import { render } from '../.github/community/release.mjs';
 
 function workflow(file) {
   const path = new URL(`../.github/workflows/${file}.yml`, import.meta.url);
   return parse(readFileSync(path, 'utf8'));
 }
 
-const communityRelease = workflow('community-release');
-const { announce } = communityRelease.jobs;
+const communityWorkflow = workflow('community-release');
+const { announce } = communityWorkflow.jobs;
 const { community, discord, report } = workflow('publish-package-npm').jobs;
 
 test('only verified production uploads on latest can reach the public webhook', () => {
@@ -39,7 +42,7 @@ test('only verified production uploads on latest can reach the public webhook', 
     '${{ secrets.DISCORD_HOMEY_COMMUNITY_DEVELOPERS_WEBHOOK_URL }}',
   );
   assert.ok(report.needs.includes('discord'));
-  assert.equal(communityRelease.on.workflow_call.inputs.public_enabled.default, false);
+  assert.equal(communityWorkflow.on.workflow_call.inputs.public_enabled.default, false);
   assert.match(announce.env.IS_PREVIEW, /github.event_name != 'push'/);
   assert.match(announce.env.IS_PREVIEW, /github.ref != 'refs\/heads\/production'/);
   assert.match(announce.env.IS_PREVIEW, /!inputs.public_enabled/);
@@ -78,7 +81,7 @@ test('each manual community preview has only its private webhook and skips inter
     /env.IS_PREVIEW == 'false' && 'public_webhook' \|\| 'preview_webhook'/,
   );
   const sendDiscord = announce.steps.find((step) => {
-    return step.run?.includes('.github/discord/release.mjs');
+    return step.run?.includes('.github/community/discord.mjs');
   });
   assert.equal(sendDiscord.if, "inputs.platform == 'discord'");
   assert.equal(sendDiscord.env.DISCORD_WEBHOOK_URL, send.with.webhook);
@@ -94,72 +97,213 @@ test('community messages use published stable notes and inherit the webhook iden
   t.after(() => {
     rmSync(dir, { recursive: true, force: true });
   });
-  const fixture = new URL('../.github/slack/fixtures/standard.json', import.meta.url);
-  const { tagName, body, url } = JSON.parse(readFileSync(fixture, 'utf8'));
+  const version = '4.6.2';
+  const tagName = `v${version}`;
   const release = {
     tag_name: tagName,
-    body,
-    html_url: url,
+    body: 'Improved documentation.\n\n[Full changelog](https://github.com/athombv/node-homey/compare/v0...v4.6.2)',
+    html_url: `https://github.com/athombv/node-homey/releases/tag/${tagName}`,
     draft: false,
     prerelease: false,
     published_at: '2026-10-01',
   };
-  const gh = join(dir, 'gh');
-  writeFileSync(gh, '#!/bin/sh\ncat "$RUNNER_TEMP/releases.json"\n', { mode: 0o755 });
+  writeFileSync(
+    join(dir, 'gh'),
+    '#!/bin/sh\nif [ "$2" = "repos/$GITHUB_REPOSITORY" ] && [ "$4" = ".visibility" ]; then\n  [ "$VISIBILITY" != unavailable ] || exit 1\n  echo "$VISIBILITY"\nelse\n  cat "$RUNNER_TEMP/releases.json"\nfi\n',
+    { mode: 0o755 },
+  );
   const load = announce.steps.find((step) => {
-    return step.run?.includes('announcement.mjs published');
+    return step.run?.includes('announcement.mjs community');
   });
-  const render = announce.steps.find((step) => {
-    return step.run?.includes('slack/release.mjs');
+  const format = announce.steps.find((step) => {
+    return step.run?.includes('community/release.mjs');
   });
-  assert.equal(render.env.SLACK_IS_PREVIEW, '${{ env.IS_PREVIEW }}');
+  assert.equal(format.env.PLATFORM, '${{ inputs.platform }}');
 
-  function prepare(tag, preview) {
+  function prepare(tag, platform, event = 'push', visibility = 'private') {
     writeFileSync(join(dir, 'releases.json'), JSON.stringify([[release]]));
-    execFileSync('bash', ['-ec', [load.run, render.run].join('\n')], {
+    execFileSync('bash', ['-ec', [load.run, format.run].join('\n')], {
       cwd: new URL('../', import.meta.url),
       env: {
         PATH: `${dir}:${process.env.PATH}`,
         RUNNER_TEMP: dir,
         GITHUB_REPOSITORY: 'athombv/node-homey',
-        GITHUB_EVENT_NAME: 'push',
+        GITHUB_EVENT_NAME: event,
+        VISIBILITY: visibility,
         RELEASE_TAG: tag,
-        SLACK_IS_PREVIEW: String(preview),
+        PLATFORM: platform,
+        IS_PREVIEW: String(event === 'workflow_dispatch'),
       },
       stdio: 'pipe',
     });
     return JSON.parse(readFileSync(join(dir, 'community.json'), 'utf8'));
   }
 
-  const message = prepare(tagName, false);
-  assert.equal(message.unfurl_links, false);
-  assert.equal(message.unfurl_media, false);
-  assert.equal(message.channel, undefined);
-  assert.equal(message.username, undefined);
-  assert.equal(message.icon_url, undefined);
-  assert.match(message.blocks[0].text.text, /Homey CLI v4\.6\.2 released/);
+  const slack = prepare(tagName, 'slack');
+  assert.equal(slack.unfurl_links, false);
+  assert.equal(slack.unfurl_media, false);
+  assert.equal(slack.channel, undefined);
+  assert.equal(slack.username, undefined);
+  assert.equal(slack.icon_url, undefined);
   assert.deepEqual(
-    message.blocks.map((block) => {
+    slack.blocks.map((block) => {
       return block.type;
     }),
     ['header', 'markdown', 'divider', 'section', 'actions'],
   );
-  const npmButton = message.blocks[4].elements.at(-1);
+  const npmButton = slack.blocks[4].elements.at(-1);
   assert.equal(npmButton.text.text, 'View on npm');
-  assert.equal(message.text, `${message.blocks[0].text.text} · ${npmButton.url}`);
-  assert.equal(message.blocks[3].text.verbatim, true);
-  assert.equal(npmButton.url, 'https://www.npmjs.com/package/homey/v/4.6.2');
-  assert.equal(message.blocks[4].elements[0].url, url);
-  assert.match(message.blocks[1].text, /Logout on refresh failure/);
-  assert.ok(message.blocks[3].text.text.includes('npm install --global homey@4.6.2'));
-  assert.equal(prepare(tagName, true).text, `🧪 Preview: Homey CLI v4.6.2 · ${npmButton.url}`);
-  for (const tag of ['', 'v4.6.2-alpha.1', 'v4.6.2-beta.1']) {
+  assert.equal(slack.text, `${slack.blocks[0].text.text} · ${npmButton.url}`);
+  assert.equal(slack.blocks[3].text.verbatim, true);
+  assert.equal(slack.blocks[0].text.text, '🚀 Homey CLI v4.6.2 released');
+  assert.equal(slack.blocks[1].text, 'Improved documentation.');
+  assert.ok(slack.blocks[3].text.text.includes('npm install --global homey@4.6.2'));
+  assert.equal(slack.blocks[4].elements[0].url, 'https://www.npmjs.com/package/homey/v/4.6.2');
+  assert.match(prepare(tagName, 'slack', 'workflow_dispatch').text, /Preview/);
+  const discord = prepare(tagName, 'discord', 'workflow_dispatch');
+  assert.deepEqual(discord.allowed_mentions, { parse: [] });
+  assert.equal(discord.username, undefined);
+  assert.equal(discord.avatar_url, undefined);
+  assert.equal(discord.embeds[0].title, '🧪 Preview: Homey CLI v4.6.2');
+  assert.equal(discord.embeds[0].description, slack.blocks[1].text);
+  assert.equal(discord.embeds[0].url, slack.blocks[4].elements[0].url);
+  assert.ok(discord.embeds[0].fields[0].value.includes('npm install --global homey@4.6.2'));
+  const publicSlack = prepare(tagName, 'slack', 'push', 'public');
+  assert.equal(publicSlack.blocks[1].text, release.body);
+  assert.equal(publicSlack.blocks[4].elements[0].url, release.html_url);
+  assert.deepEqual(publicSlack.blocks[4].elements[1], npmButton);
+  const publicDiscord = prepare(tagName, 'discord', 'workflow_dispatch', 'public');
+  assert.equal(publicDiscord.embeds[0].url, release.html_url);
+  assert.equal(publicDiscord.embeds[0].description, release.body);
+  assert.ok(publicDiscord.embeds[0].fields[1].value.includes(release.html_url));
+  assert.ok(publicDiscord.embeds[0].fields[1].value.includes(npmButton.url));
+
+  for (const visibility of ['internal', 'unavailable']) {
+    assert.deepEqual(prepare(tagName, 'slack', 'push', visibility), slack);
+  }
+
+  const internal = execFileSync(process.execPath, ['.github/slack/announcement.mjs', 'published'], {
+    cwd: new URL('../', import.meta.url),
+    env: {
+      PATH: `${dir}:${process.env.PATH}`,
+      RUNNER_TEMP: dir,
+      GITHUB_REPOSITORY: 'athombv/node-homey',
+      RELEASE_TAG: tagName,
+    },
+  });
+  assert.equal(JSON.parse(internal).body, release.body);
+  assert.equal(JSON.parse(internal).url, release.html_url);
+
+  for (const tag of ['', 'v1.0.0-alpha.1', 'v1.0.0-beta.1']) {
     assert.throws(() => {
-      prepare(tag, true);
+      prepare(tag, 'discord');
     }, /require a stable/);
   }
   release.draft = true;
   assert.throws(() => {
-    prepare(tagName, false);
+    prepare(tagName, 'slack', 'workflow_dispatch');
   }, /Expected a published stable/);
+});
+
+const release = { tagName: 'v4.6.2', body: 'Improved documentation.' };
+
+test('community notes fit each platform and omit the private compare link', () => {
+  const long = { ...release, body: 'A'.repeat(12000) };
+  const discord = render(long, { platform: 'discord', isPreview: false });
+  assert.ok(discord.embeds[0].description.length <= 4096);
+  assert.equal(discord.embeds[0].title, '🚀 Homey CLI v4.6.2 released');
+  const slack = render(long, { platform: 'slack', isPreview: true });
+  assert.ok(slack.blocks[1].text.length <= 11500);
+  const notes =
+    'Fixed API usage.\n\n**Full Changelog**: https://github.com/athombv/node-homey/compare/v1...v2';
+  assert.equal(
+    render(
+      communityRelease({ ...release, body: notes }, 'athombv/node-homey', () => {
+        return 'private';
+      }),
+      { platform: 'slack', isPreview: true },
+    ).blocks[1].text,
+    'Fixed API usage.',
+  );
+});
+
+test('links follow each repository independently and long notes only link to public releases', () => {
+  const repository = 'athombv/node-homey';
+  const url = `https://github.com/${repository}/releases/tag/${release.tagName}`;
+  const own = `[change](https://github.com/${repository}/pull/42)`;
+  const other = '[guide](https://github.com/athombv/another-project/issues/4)';
+  const body = `${own} and ${other}`;
+  for (const status of ['public', 'private']) {
+    const lookup = (name) => {
+      if (name === repository) {
+        return status;
+      }
+      return status === 'public' ? 'private' : 'public';
+    };
+    const prepared = communityRelease({ ...release, body, url }, repository, lookup);
+    assert.equal(prepared.body, status === 'public' ? `${own} and guide` : `change and ${other}`);
+    const long = { ...prepared, body: 'a'.repeat(12000) };
+    const slack = render(long, { platform: 'slack' });
+    const discord = render(long, { platform: 'discord' });
+    for (const payload of [slack, discord]) {
+      assert.equal(JSON.stringify(payload).includes(url), status === 'public');
+    }
+    assert.equal(slack.blocks[1].text.includes(url), status === 'public');
+    assert.equal(discord.embeds[0].description.includes(url), status === 'public');
+  }
+});
+
+test('production requires community notes before publishing to npm', (t) => {
+  if (!process.env.CI && spawnSync('sh', ['-c', 'true']).status !== 0) {
+    t.skip('Requires sh');
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'homey-promotion-'));
+  t.after(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const script = fileURLToPath(new URL('../.github/slack/announcement.mjs', import.meta.url));
+  const output = join(dir, 'output');
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ version: '1.0.0' }));
+  writeFileSync(join(dir, 'gh'), '#!/bin/sh\ncat releases.json\n', { mode: 0o755 });
+  function promote(body) {
+    const published = {
+      tag_name: 'v1.0.0',
+      draft: false,
+      prerelease: false,
+      published_at: '2026-10-01',
+      body,
+    };
+    writeFileSync(join(dir, 'releases.json'), JSON.stringify([[published]]));
+    execFileSync(process.execPath, [script, 'promotion'], {
+      cwd: dir,
+      env: {
+        PATH: `${dir}:${process.env.PATH}`,
+        GITHUB_REPOSITORY: 'athombv/node-homey',
+        GITHUB_REF_NAME: 'production',
+        GITHUB_OUTPUT: output,
+      },
+      stdio: 'pipe',
+    });
+  }
+
+  const compare = 'https://github.com/athombv/node-homey/compare/v0...v1';
+  for (const body of [
+    `**Full Changelog**: ${compare}`,
+    `## What's Changed\n\n[Full changelog](${compare})`,
+    '## Fixes',
+    '- [#42](https://github.com/athombv/node-homey/pull/42)',
+  ]) {
+    assert.throws(() => {
+      promote(body);
+    }, /Add release notes for the community/);
+    assert.throws(() => {
+      communityRelease({ ...release, body }, 'athombv/node-homey', () => {
+        return 'private';
+      });
+    }, /Add release notes for the community/);
+  }
+  promote(`Fixed reconnects.\n\n[Full changelog](${compare})`);
+  assert.equal(readFileSync(output, 'utf8'), 'announce=true\n');
 });

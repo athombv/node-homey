@@ -50,12 +50,13 @@ jobs:
             exit 1
           fi
 
-          node .github/slack/announcement.mjs published > "$RUNNER_TEMP/announcement.json"
-      - name: Render Slack announcement
-        if: inputs.platform == 'slack'
+          node .github/slack/announcement.mjs community > "$RUNNER_TEMP/announcement.json"
+      - name: Render community announcement
         env:
-          SLACK_IS_PREVIEW: ${{ env.IS_PREVIEW }}
-        run: node .github/slack/release.mjs community < "$RUNNER_TEMP/announcement.json" > "$RUNNER_TEMP/community.json"
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+          node .github/community/release.mjs < "$RUNNER_TEMP/announcement.json" > "$RUNNER_TEMP/community.json"
       - name: Send Slack announcement
         if: inputs.platform == 'slack'
         uses: slackapi/slack-github-action@v4.0.0
@@ -68,4 +69,4 @@ jobs:
         if: inputs.platform == 'discord'
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets[env.IS_PREVIEW == 'false' && 'public_webhook' || 'preview_webhook'] }}
-        run: node .github/discord/release.mjs < "$RUNNER_TEMP/announcement.json"
+        run: node .github/community/discord.mjs < "$RUNNER_TEMP/community.json"

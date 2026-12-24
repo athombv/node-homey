@@ -1,0 +1,69 @@
+import { spawnSync } from 'node:child_process';
+
+function repositoryVisibility(repository) {
+  const result = spawnSync('gh', ['api', `repos/${repository}`, '--jq', '.visibility'], {
+    encoding: 'utf8',
+    timeout: 15_000,
+  });
+  if (result.status !== 0) {
+    console.warn(`Cannot verify visibility for ${repository}. Omitting community links.`);
+    return;
+  }
+  return result.stdout.trim();
+}
+
+export function communityRelease(release, repository, visibility = repositoryVisibility) {
+  // Check each linked repository independently, once per announcement.
+  const repositories = new Map();
+  function isPublic(name) {
+    const key = name.toLowerCase();
+    if (!repositories.has(key)) {
+      repositories.set(key, visibility(key) === 'public');
+    }
+    return repositories.get(key);
+  }
+
+  const owner = repository.split('/')[0];
+  const repoUrl = String.raw`https?://github\.com/(${RegExp.escape(owner)}/[\w.-]*[\w-])(?:[/?#][^\s)>|]*)?`;
+  const markdownLink = new RegExp(
+    String.raw`!?\[([^\]\n]*)\]\(<?${repoUrl}>?(?:\s+"[^"]*")?\)`,
+    'gi',
+  );
+  const autoLink = new RegExp(String.raw`<${repoUrl}(?:\|([^>]*))?>`, 'gi');
+  const bareLink = new RegExp(String.raw`(?: in | )?${repoUrl}`, 'gi');
+
+  function linkLabel(match, label, name) {
+    if (isPublic(name)) {
+      return match;
+    }
+    return /^full changelog$/i.test(label) ? '' : label;
+  }
+
+  const body = release.body
+    .replace(markdownLink, linkLabel)
+    .replace(autoLink, (match, name, label = '') => {
+      return linkLabel(match, label, name);
+    })
+    .replace(bareLink, (link, name) => {
+      if (isPublic(name)) {
+        return link;
+      }
+      return link.match(/[.,!?;:]+$/)?.[0] ?? '';
+    })
+    .replace(/^[ \t]*\*\*Full Changelog\*\*:[ \t]*$/gim, '')
+    .trim();
+
+  const hasContent = body.split('\n').some((line) => {
+    const text = line.trim();
+    return !/^#{1,6}\s/.test(text) && /[\p{L}\p{N}]/u.test(text.replace(/#\d+/g, ''));
+  });
+  if (!hasContent) {
+    throw new Error('Add release notes for the community beyond headings and private links.');
+  }
+
+  return {
+    tagName: release.tagName,
+    body,
+    githubUrl: isPublic(repository) ? release.url : undefined,
+  };
+}

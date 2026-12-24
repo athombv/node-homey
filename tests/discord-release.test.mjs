@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { render, send } from '../.github/discord/release.mjs';
+import { render as renderCommunity } from '../.github/community/release.mjs';
+import { send } from '../.github/community/discord.mjs';
+
+function render(release, options) {
+  return renderCommunity(release, { platform: 'discord', ...options });
+}
 
 const release = {
   tagName: 'v4.7.0',
-  url: 'https://github.com/athombv/node-homey/releases/tag/v4.7.0',
+  githubUrl: 'https://github.com/athombv/node-homey/releases/tag/v4.7.0',
   body: '- Added `homey api portal`.\n- Fixed USB discovery.',
 };
 const webhook = 'https://discord.com/api/webhooks/123/example';
@@ -17,7 +22,7 @@ test('Discord uses the configured Homey identity and labels private previews', (
   assert.equal(preview.embeds.length, 1);
   const [embed] = preview.embeds;
   assert.equal(embed.title, '🧪 Preview: Homey CLI v4.7.0');
-  assert.equal(embed.url, release.url);
+  assert.equal(embed.url, release.githubUrl);
   assert.equal(embed.description, release.body);
   assert.match(embed.fields[0].value, /npm install --global homey@4\.7\.0/);
   assert.ok(embed.fields[1].value.includes('https://www.npmjs.com/package/homey/v/4.7.0'));
@@ -29,7 +34,7 @@ test('long Discord notes fit one embed and point to the full GitHub release', ()
   for (const body of ['A'.repeat(4097), '- A change\n'.repeat(500)]) {
     const { embeds } = render({ ...release, body }, { isPreview: true });
     assert.ok(embeds[0].description.length <= 4096);
-    assert.ok(embeds[0].description.endsWith(`](${release.url})`));
+    assert.ok(embeds[0].description.endsWith(`](${release.githubUrl})`));
   }
 });
 

@@ -176,12 +176,19 @@ and `SLACK_TESTING_HOMEY_DEVELOPER_PLATFORM_CHANNEL_ID`.
 
 ### Homey Community
 
+Before publishing a stable version to npm, the workflow checks that the GitHub
+Release contains more than headings and private links. Add a description of
+the changes to the GitHub Release if this check fails.
+
+Community Slack and Discord posts link to the GitHub Release when GitHub
+reports the repository as public. Each linked repository in the organization
+is checked separately. For private, internal or unverified repositories,
+the message keeps descriptive text and omits the URL. Internal Slack keeps
+the original release notes and GitHub links.
+
 After a new stable upload from `production` passes the npm download check, the
 Slack and Discord jobs post the published changelog and install command.
-Community Slack posts show the release title, notes, install command and
-buttons for the public GitHub Release and npm. Publisher attribution stays
-in internal Slack. Both jobs report their results separately. Alphas, betas
-and dry runs skip both jobs.
+Both jobs report their results separately. Alphas, betas and dry runs skip both jobs.
 
 Each platform has one incoming webhook per channel. The `athombv`
 organization shares these Actions secrets with `node-homey`, `node-homey-api`
