@@ -14,17 +14,21 @@ function repositoryVisibility(repository) {
 
 export function communityRelease(release, repository, visibility = repositoryVisibility) {
   // Check each linked repository independently, once per announcement.
+  const owner = repository.split('/')[0].toLowerCase();
   const repositories = new Map();
-  function isPublic(name) {
+  function keepLink(name) {
     const key = name.toLowerCase();
+    if (!key.startsWith(`${owner}/`)) {
+      return true;
+    }
+
     if (!repositories.has(key)) {
       repositories.set(key, visibility(key) === 'public');
     }
     return repositories.get(key);
   }
 
-  const owner = repository.split('/')[0];
-  const repoUrl = String.raw`https?://github\.com/(${RegExp.escape(owner)}/[\w.-]*[\w-])(?:[/?#][^\s)>|]*)?`;
+  const repoUrl = String.raw`https?://github\.com/([\w-]+/[\w.-]*[\w-])(?:[/?#][^\s)>|]*)?`;
   const markdownLink = new RegExp(
     String.raw`!?\[([^\]\n]*)\]\(<?${repoUrl}>?(?:\s+"[^"]*")?\)`,
     'gi',
@@ -33,7 +37,7 @@ export function communityRelease(release, repository, visibility = repositoryVis
   const bareLink = new RegExp(String.raw`(?: in | )?${repoUrl}`, 'gi');
 
   function linkLabel(match, label, name) {
-    if (isPublic(name)) {
+    if (keepLink(name)) {
       return match;
     }
     return /^full changelog$/i.test(label) ? '' : label;
@@ -45,7 +49,7 @@ export function communityRelease(release, repository, visibility = repositoryVis
       return linkLabel(match, label, name);
     })
     .replace(bareLink, (link, name) => {
-      if (isPublic(name)) {
+      if (keepLink(name)) {
         return link;
       }
       return link.match(/[.,!?;:]+$/)?.[0] ?? '';
@@ -64,6 +68,6 @@ export function communityRelease(release, repository, visibility = repositoryVis
   return {
     tagName: release.tagName,
     body,
-    githubUrl: isPublic(repository) ? release.url : undefined,
+    githubUrl: keepLink(repository) ? release.url : undefined,
   };
 }
