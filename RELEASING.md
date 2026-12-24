@@ -135,6 +135,11 @@ upload. It also sends a short alpha link, reviewed notes for selected betas
 or the stable release announcement. Dry runs, branch builds and skipped uploads
 send nothing.
 
+For alpha uploads the verification job includes the exact version in its name,
+for example **Verify the npm tag and download (v1.2.3-alpha.4)**. Developer
+Platform uses this to identify the verified upload even if the Git tag push
+fails. Repairing the tag on a retry does not repeat the upload or notifications.
+
 Before stable publication, the platform validates the published GitHub Release.
 Include a description that makes sense without private links. Review generated
 text and links before publishing. After a verified stable upload, the platform

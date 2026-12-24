@@ -286,7 +286,8 @@ jobs:
         run: node scripts/release-summary.mjs
 
   availability:
-    name: Verify the npm tag and download
+    # Isolated alpha releases can share a develop commit. Identify the upload even if its Git tag push failed.
+    name: Verify the npm tag and download${{ needs.alpha.outputs.published_version && format(' (v{0})', needs.alpha.outputs.published_version) || '' }}
     needs: [alpha, publish]
     if: ${{ !cancelled() && (needs.alpha.outputs.published_version != '' || needs.publish.outputs.published_version != '') }}
     runs-on: ubuntu-latest

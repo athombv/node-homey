@@ -61,6 +61,42 @@ test('eligible stable releases require successful validation before publishing',
   }
 });
 
+test('verification identifies the exact alpha upload even if the Git tag push fails', () => {
+  const { alpha, availability } = release;
+  assert.equal(
+    alpha.outputs.published_version,
+    "${{ steps.upload.outcome == 'success' && steps.release.outputs.version || '' }}",
+  );
+  const base = 'Verify the npm tag and download';
+  for (const [alphaVersion, promotedVersion, expectedName] of [
+    ['1.2.3-alpha.4', '', base + ' (v1.2.3-alpha.4)'],
+    ['1.2.3-alpha.5', '', base + ' (v1.2.3-alpha.5)'],
+    ['', '1.2.3-beta.1', base],
+    ['', '1.2.3', base],
+  ]) {
+    const needs = {
+      alpha: {
+        result: alphaVersion ? 'failure' : 'skipped',
+        outputs: { published_version: alphaVersion },
+      },
+      publish: {
+        result: promotedVersion ? 'success' : 'skipped',
+        outputs: { published_version: promotedVersion },
+      },
+    };
+    assert.equal(enabled(availability, { needs }), true);
+    const name = availability.name.replace(/\$\{\{(.+?)\}\}/g, (_, expression) => {
+      return runInNewContext(expression, {
+        needs,
+        format(pattern, value) {
+          return pattern.replace('{0}', value);
+        },
+      });
+    });
+    assert.equal(name, expectedName);
+  }
+});
+
 test('one platform run announces only a verified production release', () => {
   const { community } = release;
   assertDispatch(community, 'release', 'v${{ needs.availability.outputs.version }}');
