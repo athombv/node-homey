@@ -24,6 +24,16 @@ const once = (flag) => (value) => {
 
 const toFlag = (key) => `--${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
 
+function validateLanguageOptions(answers) {
+  if (answers['programming-language'] !== 'python') return;
+
+  for (const key of NODE_ONLY) {
+    if (answers[key] === true) {
+      throw new Error(`${toFlag(key)} is not supported with --programming-language python`);
+    }
+  }
+}
+
 /**
  * Take the answers passed as options, and reject ones that are invalid or don't fit together.
  * Prompts skip validation for answers given up front, so this runs in both modes.
@@ -37,11 +47,17 @@ export function givenAnswers(argv) {
     if (argv[key] != null && argv[key].length !== 0) answers[key] = argv[key];
   }
 
-  if (answers['programming-language'] === 'python') {
-    const unsupported = NODE_ONLY.find((key) => answers[key] === true);
-    if (unsupported) {
-      throw new Error(`${toFlag(unsupported)} is not supported with --programming-language python`);
+  for (const key of ['appName', 'appDescription']) {
+    const value = answers[key];
+    if (value === undefined) continue;
+
+    if (typeof value !== 'string' || value.trim() === '') {
+      throw new Error(`${toFlag(key)} must be a nonblank string`);
     }
+  }
+
+  validateLanguageOptions(answers);
+  if (answers['programming-language'] === 'python') {
     // Turning them off is harmless; drop them so the answers match the Python prompts.
     for (const key of NODE_ONLY) delete answers[key];
   }
@@ -150,10 +166,14 @@ export const handler = async (yargs) => {
       throw new Error('Invalid path, must be a directory');
     }
 
-    const answers =
-      yargs.yes || process.env.HOMEY_HEADLESS === '1'
-        ? completeAnswers(yargs)
-        : await AppFactory.promptAnswers(givenAnswers(yargs));
+    let answers;
+    if (yargs.yes || process.env.HOMEY_HEADLESS === '1') {
+      answers = completeAnswers(yargs);
+    } else {
+      answers = await AppFactory.promptAnswers(givenAnswers(yargs));
+      if (answers) validateLanguageOptions(answers);
+    }
+
     if (answers) await AppFactory.createApp({ appPath: yargs.path, answers });
     process.exit(0);
   } catch (err) {

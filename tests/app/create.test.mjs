@@ -8,7 +8,8 @@ import inquirer from 'inquirer';
 import yargs from 'yargs';
 
 import AppFactory from '../../lib/AppFactory.js';
-import { builder, completeAnswers, givenAnswers } from '../../bin/cmds/app/create.mjs';
+import { builder, completeAnswers, givenAnswers, handler } from '../../bin/cmds/app/create.mjs';
+import Log from '../../lib/Log.js';
 import NpmCommands from '../../lib/NpmCommands.js';
 import AthomApi from '../../services/AthomApi.js';
 
@@ -82,6 +83,20 @@ describe('app create, non-interactive answers', () => {
 describe('app create, command-line options', () => {
   const parse = (args) => builder(yargs(args)).exitProcess(false).fail(false).parse();
 
+  for (const flag of ['name', 'description']) {
+    it(`rejects negated and whitespace-only --${flag} values`, () => {
+      for (const args of [[`--no-${flag}`], [`--${flag}`, '   ']]) {
+        const options = parse(args);
+        assert.throws(
+          () => {
+            completeAnswers({ ...REQUIRED, ...options });
+          },
+          new RegExp(`--app-${flag}`),
+        );
+      }
+    });
+  }
+
   it('maps aliases to answers and accepts turning off Node.js-only options for Python', () => {
     const answers = completeAnswers(
       parse([
@@ -148,6 +163,33 @@ describe('app create, command-line options', () => {
 describe('app create, options answering prompts in advance', () => {
   const parse = (args) => builder(yargs(args)).exitProcess(false).fail(false).parse();
 
+  for (const flag of ['github-workflows', 'eslint']) {
+    it(`rejects --${flag} before creating an app when Python is selected interactively`, async (t) => {
+      if (process.env.HOMEY_HEADLESS === '1') {
+        delete process.env.HOMEY_HEADLESS;
+        t.after(() => {
+          process.env.HOMEY_HEADLESS = '1';
+        });
+      }
+
+      t.mock.method(inquirer, 'prompt', async (questions, answers) => {
+        return { ...answers, 'programming-language': 'python', confirm: true };
+      });
+      const create = t.mock.method(AppFactory, 'createApp', async () => {});
+      const error = t.mock.method(Log, 'error', () => {});
+      const exit = t.mock.method(process, 'exit', () => {});
+
+      await handler({ ...REQUIRED, ...parse([`--${flag}`]), path: process.cwd() });
+
+      assert.strictEqual(create.mock.callCount(), 0);
+      assert.match(
+        error.mock.calls[0].arguments[0].message,
+        new RegExp(`--${flag} is not supported`),
+      );
+      assert.deepStrictEqual(exit.mock.calls[0].arguments, [1]);
+    });
+  }
+
   it('returns only the options that were passed, without defaults', () => {
     assert.deepStrictEqual(givenAnswers(parse(['--language', 'python', '--no-eslint'])), {
       'programming-language': 'python',
@@ -156,6 +198,21 @@ describe('app create, options answering prompts in advance', () => {
 
   it('rejects an invalid app ID before asking anything', () => {
     assert.throws(() => givenAnswers(parse(['--id', '../not-valid'])), /Invalid --id/);
+  });
+
+  it('requires nonblank names and descriptions at the prompts', async (t) => {
+    t.mock.method(inquirer, 'prompt', async (questions) => {
+      for (const key of ['appName', 'appDescription']) {
+        const question = questions.find((entry) => {
+          return entry.name === key;
+        });
+        assert.strictEqual(question.validate('   '), false);
+        assert.strictEqual(question.validate(REQUIRED[key]), true);
+      }
+      return { confirm: false };
+    });
+
+    assert.strictEqual(await AppFactory.promptAnswers(), null);
   });
 
   it('skips the questions that were answered in advance', async (t) => {
