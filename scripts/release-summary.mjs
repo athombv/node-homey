@@ -33,8 +33,8 @@ if (dryRun) {
     const draft = `[draft prerelease on GitHub Releases](${process.env.RELEASE_URL})`;
     const review =
       process.env.ANNOUNCE_BETA === 'true'
-        ? `Review and publish the ${draft} as a prerelease for Slack.`
-        : `The ${draft} is editable. No testing channel announcement was requested.`;
+        ? `Review and publish the ${draft} as a prerelease before promotion.`
+        : `The ${draft} is editable. No beta announcement was requested.`;
     next = `${review} Promote the exact contents of \`${tag}\` to \`testing\` to publish the beta on npm.`;
   } else {
     next = `Review the [draft on GitHub Releases](${process.env.RELEASE_URL}) and the [promotion PR](${process.env.PROMOTION_URL}) before promoting to production.`;
@@ -53,13 +53,6 @@ if (dryRun) {
   next = 'Verify the exact version on npm and try the command below.';
 }
 
-let command = `npm install ${spec}`;
-if (name === 'homey') {
-  command = `npm install --global ${spec}`;
-} else if (name === '@homey/mcp') {
-  command = `npx --yes ${spec}`;
-}
-
 const summary = [
   `## ${spec}`,
   '',
@@ -76,20 +69,9 @@ const summary = [
   published ? '### Try this version' : '### After publication',
   '',
   '```sh',
-  command,
+  `npm install --global ${spec}`,
   '```',
   '',
 ];
-
-if (name === '@homey/mcp') {
-  summary.push(
-    'Use these MCP client settings with your existing Homey configuration.',
-    '',
-    '```json',
-    JSON.stringify({ command: 'npx', args: ['--yes', spec] }, null, 2),
-    '```',
-    '',
-  );
-}
 
 appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary.join('\n'));
