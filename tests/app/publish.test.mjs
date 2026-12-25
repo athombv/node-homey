@@ -67,8 +67,13 @@ describe('app publish characterization', () => {
     );
   });
 
-  it('builds the App Store payload and uploads the generated archive in headless mode', async (t) => {
+  it('builds the App Store payload and uploads the archive from Compose sources in headless mode', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
+    await fs.mkdir(path.join(appPath, '.homeycompose'));
+    await fs.rename(
+      path.join(appPath, 'app.json'),
+      path.join(appPath, '.homeycompose', 'app.json'),
+    );
     const app = new App(appPath);
     const { apiCalls, tokenCalls } = mockPublishApi(t);
     const validateLevels = [];

@@ -26,6 +26,15 @@ or `homey whoami --refresh` to update both. If you hit a rate limit, wait a minu
 USB discovery is off by default. Use `--usb` for one command, such as `homey app run --usb`,
 or set `HOMEY_USB=1` for your shell session. Use `--no-usb` to override it.
 
+## App manifests
+
+When `.homeycompose/app.json` exists, the CLI reads it to select the runtime.
+`homey app build`, `homey app validate` and `homey app run` generate the root
+`app.json` from Compose sources, even if the previous output is missing or invalid.
+Node.js apps using `--skip-build` still need a previously built app.
+
+Without `.homeycompose/app.json`, the root `app.json` remains the source manifest.
+
 ## Reviewing an app
 
 Run `homey app review` from an app directory. The default uses `OPENAI_API_KEY` with
