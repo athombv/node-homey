@@ -1,0 +1,215 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { copyFixtureApp, createManifestApp } from '../app/helpers.mjs';
+import { createIsolatedHomeyHome, removeHomeyHome, runHomey } from './helpers.mjs';
+
+const publishFixture = fileURLToPath(new URL('../fixtures/app-publish.js', import.meta.url));
+
+function initGit(appPath) {
+  function git(...args) {
+    return execFileSync('git', args, { cwd: appPath, encoding: 'utf8' }).trim();
+  }
+
+  git('init', '-q');
+  git('config', 'user.name', 'Test');
+  git('config', 'user.email', 'test@example.invalid');
+  git('config', 'commit.gpgsign', 'false');
+  git('config', 'tag.gpgsign', 'false');
+  git('add', '-A');
+  git('commit', '-qm', 'Initial version');
+  return git;
+}
+
+function runApp(t, appPath, args, env = {}) {
+  const homeyHome = createIsolatedHomeyHome({ athomMessageCached: 'Startup notice' });
+  t.after(() => {
+    return removeHomeyHome(homeyHome);
+  });
+
+  return runHomey(['app', ...args, '--path', appPath], homeyHome, {
+    timeout: 30000,
+    env: { HOMEY_SKIP_STARTUP_NOTIFIERS: '0', ...env },
+  });
+}
+
+describe('app command JSON output', () => {
+  it('reports the actual Compose version change and keeps progress off stdout', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    const source = path.join(appPath, '.homeycompose', 'app.json');
+    const manifest = JSON.parse(await fs.readFile(source, 'utf8'));
+    delete manifest.name;
+    await fs.writeFile(source, JSON.stringify(manifest));
+    await fs.writeFile(
+      path.join(appPath, '.homeycompose', 'locales', 'en.json'),
+      JSON.stringify({ $app: { name: 'Localized app' } }),
+    );
+
+    const root = path.join(appPath, 'app.json');
+    const stale = JSON.parse(await fs.readFile(root, 'utf8'));
+    await fs.writeFile(root, JSON.stringify({ ...stale, version: '0.1.0' }));
+
+    const result = runApp(t, appPath, ['version', 'minor', '--changelog', 'New feature', '--json']);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), {
+      id: 'com.test.node-compose-esm',
+      previousVersion: '1.0.0',
+      version: '1.1.0',
+    });
+    assert.equal(JSON.parse(await fs.readFile(source, 'utf8')).version, '1.1.0');
+    assert.equal(JSON.parse(await fs.readFile(root, 'utf8')).version, '1.1.0');
+    assert.match(result.stderr, /Added FlowCard/);
+    assert.match(result.stderr, /Updated changelog/);
+    const changes = JSON.parse(
+      await fs.readFile(path.join(appPath, '.homeychangelog.json'), 'utf8'),
+    );
+    assert.equal(changes['1.1.0'].en, 'New feature');
+  });
+
+  it('leaves the manifest and changelog untouched when a version cannot be incremented', async (t) => {
+    const appPath = await createManifestApp(t, { version: 'bad' });
+    const manifest = path.join(appPath, 'app.json');
+    const changelog = path.join(appPath, '.homeychangelog.json');
+    const before = await Promise.all([fs.readFile(manifest), fs.readFile(changelog)]);
+
+    const result = runApp(t, appPath, ['version', 'patch', '--changelog', 'Fix pairing', '--json']);
+
+    assert.equal(result.status, 1);
+    assert.match(JSON.parse(result.stdout).error, /Cannot increment.*bad/);
+    const after = await Promise.all([fs.readFile(manifest), fs.readFile(changelog)]);
+    assert.deepEqual(after, before);
+  });
+
+  for (const root of ['tracked', 'ignored', 'untracked']) {
+    it(`commits and tags Compose versions when the generated manifest is ${root}`, async (t) => {
+      const appPath = await copyFixtureApp(t, 'node-compose-esm');
+      if (root !== 'tracked') await fs.unlink(path.join(appPath, 'app.json'));
+      if (root === 'ignored')
+        await fs.appendFile(path.join(appPath, '.gitignore'), '\n/app.json\n');
+
+      const git = initGit(appPath);
+      const result = runApp(t, appPath, [
+        'version',
+        'patch',
+        '--commit',
+        '--changelog',
+        'New release',
+        '--json',
+      ]);
+
+      assert.equal(result.status, 0, result.stdout);
+      assert.equal(JSON.parse(result.stdout).version, '1.0.1');
+      assert.equal(git('tag', '--points-at', 'HEAD'), 'v1.0.1');
+      assert.equal(git('tag', '-l', '--format=%(contents:subject)', 'v1.0.1'), 'New release');
+      const committed = git('diff', '--name-only', 'HEAD~1', 'HEAD').split('\n');
+      const expected = ['.homeychangelog.json', '.homeycompose/app.json'];
+      if (root === 'tracked') expected.push('app.json');
+      assert.deepEqual(committed, expected);
+      assert.equal(git('status', '--porcelain'), root === 'untracked' ? '?? app.json' : '');
+      await assert.rejects(fs.access(path.join(appPath, 'locales', 'nl.json')), { code: 'ENOENT' });
+    });
+  }
+
+  it('keeps unrelated edits out of a Compose version commit and refuses to tag them', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    await fs.unlink(path.join(appPath, 'app.json'));
+    const git = initGit(appPath);
+    await fs.appendFile(path.join(appPath, 'locales', 'en.json'), '\n');
+    git('add', 'locales/en.json');
+
+    const result = runApp(t, appPath, ['version', 'patch', '--commit', '--json']);
+
+    assert.equal(result.status, 1);
+    assert.match(JSON.parse(result.stdout).error, /Committed.*could not create tag/);
+    assert.equal(git('diff', '--name-only', 'HEAD~1', 'HEAD'), '.homeycompose/app.json');
+    assert.equal(git('diff', '--cached', '--name-only'), 'locales/en.json');
+    assert.equal(git('tag', '--points-at', 'HEAD'), '');
+  });
+
+  it('creates a tag without requiring a changelog for --commit', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+    const git = initGit(appPath);
+
+    const result = runApp(t, appPath, ['version', 'patch', '--commit', '--json']);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).version, '1.0.1');
+    assert.equal(git('tag', '--points-at', 'HEAD'), 'v1.0.1');
+  });
+
+  it('reports the completed commit and failed tag when the tag already exists', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+    const git = initGit(appPath);
+    git('tag', 'v1.0.1');
+
+    const result = runApp(t, appPath, ['version', 'patch', '--commit', '--json']);
+
+    assert.equal(result.status, 1);
+    assert.match(JSON.parse(result.stdout).error, /Committed.*could not create.*v1\.0\.1/);
+    assert.equal(git('log', '-1', '--format=%s'), 'Bump version to v1.0.1');
+    assert.equal(git('tag', '--points-at', 'HEAD'), '');
+  });
+
+  it('retains the ordinary version output without --json', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+    const result = runApp(t, appPath, ['version', 'patch']);
+
+    assert.equal(result.status, 0);
+    assert.match(result.stdout, /Startup/);
+    assert.match(result.stdout, /Updated app.json version to .*1\.0\.1/);
+  });
+
+  it('reports a late failure without also emitting version success', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+    const result = runApp(t, appPath, ['version', 'patch', '--commit', '--json=true']);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Updated app.json version/);
+    assert.deepEqual(JSON.parse(result.stdout), {
+      error: 'A git executable or repository was not found, could not commit version bump',
+    });
+  });
+
+  it('returns the Developer Tools build URL after a successful headless upload', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+    const result = runApp(t, appPath, ['publish', '--json'], {
+      HOMEY_HEADLESS: '1',
+      NODE_OPTIONS: `--require="${publishFixture}"`,
+    });
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), {
+      id: 'com.test.node-basic',
+      version: '1.0.0',
+      buildId: 'build-123',
+      url: 'https://tools.developer.homey.app/apps/app/com.test.node-basic/build/build-123',
+    });
+    assert.match(result.stderr, /successfully uploaded/);
+    assert.doesNotMatch(result.stderr, /not-a|fixture-token|private-upload/);
+  });
+
+  it('reports an upload failure as a single error with a nonzero exit', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+    const result = runApp(t, appPath, ['publish', '--json'], {
+      HOMEY_HEADLESS: '1',
+      NODE_OPTIONS: `--require="${publishFixture}"`,
+      HOMEY_TEST_UPLOAD_FAILURE: '1',
+    });
+
+    assert.equal(result.status, 1);
+    assert.deepEqual(JSON.parse(result.stdout), { error: 'Upload failed' });
+    assert.doesNotMatch(result.stderr, /successfully uploaded/);
+  });
+
+  it('does not silently approve publishing when stdin is not a terminal', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+    const result = runApp(t, appPath, ['publish', '--json'], { HOMEY_HEADLESS: '0' });
+    assert.equal(result.status, 1);
+    assert.match(JSON.parse(result.stdout).error, /HOMEY_HEADLESS=1/);
+  });
+});

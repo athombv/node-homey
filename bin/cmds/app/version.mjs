@@ -1,10 +1,11 @@
-import Log from '../../../lib/Log.js';
+import { withJsonOutput } from '../../../lib/CliOutput.mjs';
+import { applyJsonOutputOption } from '../../../lib/api/ApiCommandOptions.mjs';
 import AppFactory from '../../../lib/AppFactory.js';
 
 export const command = 'version <next>';
 export const desc = "Update a Homey App's version";
 export const builder = (yargs) => {
-  return yargs
+  return applyJsonOutputOption(yargs)
     .positional('next', {
       describe: 'patch/minor/major or semver',
       type: 'string',
@@ -16,25 +17,23 @@ export const builder = (yargs) => {
         'What\'s new in this version? Use dot-notation for translation. Example: --changelog.en "Add new feature" --changelog.de "Neue Funktionalität"',
     })
     .option('commit', {
+      type: 'boolean',
       description: 'Create a git commit and tag for the new version',
     });
 };
-export const handler = async (yargs) => {
-  try {
-    const app = AppFactory.getAppInstance(yargs.path);
-    await app.version(yargs.next);
 
-    if (yargs.changelog) {
-      await app.changelog(yargs.changelog);
-    }
+export const handler = withJsonOutput(async (argv) => {
+  const app = AppFactory.getAppInstance(argv.path);
+  const update = await app.version(argv.next);
 
-    if (yargs.commit) {
-      await app.commit(yargs.changelog);
-    }
-
-    process.exit(0);
-  } catch (err) {
-    Log.error(err);
-    process.exit(1);
+  if (argv.changelog) {
+    await app.changelog(argv.changelog);
   }
-};
+
+  if (argv.commit) {
+    await app.commit(update, { updatedChangelog: Boolean(argv.changelog) });
+  }
+
+  const { id, previousVersion, version } = update;
+  return { id, previousVersion, version };
+});
