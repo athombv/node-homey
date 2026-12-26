@@ -18,6 +18,19 @@ $ homey --help
 
 Or read the [getting started](https://apps.developer.homey.app/the-basics/getting-started) documentation.
 
+## App development guidance
+
+Run `homey app guide` from an app directory or pass `--path <app-directory>`.
+The guide reads the project and explains which files to edit, how to build
+and which validation level to use. It reads the editable manifest even when
+the generated root `app.json` is missing or stale. It leaves project files
+untouched. Outside an app directory it prints general guidance.
+
+`homey app create` includes an editable `AGENTS.md` by default for JavaScript,
+TypeScript and Python apps. It points coding agents to the installed CLI's guide.
+Answer no at the prompt or pass `--no-agents` to skip the file, including with
+`--yes` or `HOMEY_HEADLESS=1`. Existing projects can use the guide without this file.
+
 ## Connecting to Homey
 
 The CLI caches your profile and Homey list for five minutes. Run `homey list --refresh`

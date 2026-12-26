@@ -42,7 +42,7 @@ async function createHeadless(t, answers) {
       () => false,
     );
 
-  return { appJson, installs, exists };
+  return { appPath, appJson, installs, exists };
 }
 
 describe('app create, non-interactive answers', () => {
@@ -124,6 +124,7 @@ describe('app create, command-line options', () => {
       'programming-language': 'python',
       platforms: ['local'],
       license: true,
+      agents: true,
     });
   });
 
@@ -143,6 +144,13 @@ describe('app create, command-line options', () => {
     );
 
     assert.deepStrictEqual(answers.platforms, ['local']);
+  });
+
+  it('accepts --no-agents in interactive and unattended mode', () => {
+    const options = parse(['--no-agents']);
+
+    assert.strictEqual(givenAnswers(options).agents, false);
+    assert.strictEqual(completeAnswers({ ...REQUIRED, ...options }).agents, false);
   });
 
   it('removes duplicate platforms', () => {
@@ -215,6 +223,21 @@ describe('app create, options answering prompts in advance', () => {
     assert.strictEqual(await AppFactory.promptAnswers(), null);
   });
 
+  it('offers AGENTS.md by default and respects the interactive opt-out', async (t) => {
+    t.mock.method(inquirer, 'prompt', async (questions) => {
+      const agents = questions.find((question) => {
+        return question.name === 'agents';
+      });
+
+      assert.strictEqual(agents.type, 'confirm');
+      assert.strictEqual(agents.default, true);
+      return { confirm: true, agents: false };
+    });
+
+    const answers = await AppFactory.promptAnswers();
+    assert.strictEqual(answers.agents, false);
+  });
+
   it('skips the questions that were answered in advance', async (t) => {
     const calls = [];
     t.mock.method(inquirer, 'prompt', async (questions, answers) => {
@@ -229,6 +252,29 @@ describe('app create, options answering prompts in advance', () => {
 });
 
 describe('app create, non-interactive scaffolding', () => {
+  for (const language of ['javascript', 'typescript', 'python']) {
+    it(`includes stable instructions and the ${language} SDK reference by default`, async (t) => {
+      const { appPath } = await createHeadless(t, {
+        ...REQUIRED,
+        'programming-language': language,
+      });
+      const instructions = await fs.readFile(path.join(appPath, 'AGENTS.md'), 'utf8');
+
+      assert.match(instructions, /homey app guide/);
+      assert.match(instructions, /homey app validate --level debug/);
+      assert.match(instructions, /homey app validate --level publish/);
+      assert.doesNotMatch(instructions, /compose|\.homeybuild/i);
+      const sdk = language === 'python' ? 'python-apps-sdk-v3' : 'apps-sdk-v3';
+      assert.ok(instructions.includes(`https://${sdk}.developer.homey.app`));
+    });
+  }
+
+  it('skips AGENTS.md when opted out', async (t) => {
+    const { exists } = await createHeadless(t, { ...REQUIRED, agents: false });
+
+    assert.strictEqual(await exists('AGENTS.md'), false);
+  });
+
   it('creates a JavaScript app with defaults for everything optional', async (t) => {
     const { appJson, installs, exists } = await createHeadless(t, REQUIRED);
 
