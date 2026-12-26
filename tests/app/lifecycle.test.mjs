@@ -7,9 +7,16 @@ import fse from 'fs-extra';
 
 import App from '../../lib/App.js';
 import AppPython from '../../lib/AppPython.js';
+import NpmCommands from '../../lib/NpmCommands.js';
 import { copyFixtureApp, createManifestApp, extractArchive, listTree } from './helpers.mjs';
 
 describe('app build and validation characterization', () => {
+  it('omits the working directory when npm lists no dependencies for a different app path', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    const dependencies = await NpmCommands.getProductionDependencies({ appPath });
+    assert.deepEqual(dependencies, []);
+  });
+
   it('preprocesses a Node.js app into an isolated build tree', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
     const app = new App(appPath);
@@ -26,6 +33,8 @@ describe('app build and validation characterization', () => {
     assert.ok(!buildTree.includes('env.json'));
     assert.ok(!buildTree.includes('ignored.txt'));
     assert.ok(!buildTree.includes('.homeychangelog.json'));
+    assert.ok(!buildTree.includes('CLAUDE.md'));
+    assert.ok(!buildTree.includes('AGENTS.md'));
   });
 
   it('builds and validates a publish-ready Node.js fixture', async (t) => {
@@ -52,6 +61,8 @@ describe('app build and validation characterization', () => {
 
     const buildTree = await listTree(path.join(appPath, '.homeybuild'));
     assert.ok(buildTree.includes('app.py'));
+    assert.ok(!buildTree.includes('CLAUDE.md'));
+    assert.ok(!buildTree.includes('AGENTS.md'));
     assert.ok(
       !buildTree.some((entry) => {
         return entry.startsWith('python_packages/');

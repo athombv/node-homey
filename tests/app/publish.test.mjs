@@ -6,9 +6,12 @@ import { describe, it } from 'node:test';
 import { AthomAppsAPI } from 'homey-api';
 import inquirer from 'inquirer';
 
+import { handler as publishHandler } from '../../bin/cmds/app/publish.mjs';
 import App from '../../lib/App.js';
+import AppFactory from '../../lib/AppFactory.js';
+import Log from '../../lib/Log.js';
 import AthomApi from '../../services/AthomApi.js';
-import { copyFixtureApp } from './helpers.mjs';
+import { copyFixtureApp, extractArchive } from './helpers.mjs';
 
 function setHeadless(t, value) {
   const originalValue = process.env.HOMEY_HEADLESS;
@@ -53,6 +56,89 @@ function mockPublishApi(t, options = {}) {
 }
 
 describe('app publish characterization', () => {
+  it('skips the push question in headless mode even with a terminal and origin', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+    const app = new App(appPath);
+    setHeadless(t, '1');
+    t.mock.getter(process, 'stdin', () => {
+      return { isTTY: true };
+    });
+    t.mock.method(app._git, 'commitFiles', async () => {});
+    t.mock.method(app._git, 'createTag', async () => {});
+    t.mock.method(app._git, 'hasRemoteOrigin', async () => {
+      return true;
+    });
+    const prompt = t.mock.method(Log, 'prompt', async () => {
+      return { push: false };
+    });
+
+    await fs.mkdir(path.join(appPath, '.git'));
+    const update = await app.version('patch');
+    await app.commit(update, { updatedChangelog: false });
+
+    assert.equal(prompt.mock.callCount(), 0);
+  });
+
+  for (const failure of ['commitFiles', 'createTag', 'push']) {
+    it(`preserves the uploaded build in JSON if optional Git ${failure} fails`, async (t) => {
+      const appPath = await copyFixtureApp(t, 'node-basic');
+      const app = new App(appPath);
+      await fs.mkdir(path.join(appPath, '.git'));
+      setHeadless(t, undefined);
+      mockPublishApi(t);
+      t.mock.method(AppFactory, 'getAppInstance', () => {
+        return app;
+      });
+      t.mock.getter(process, 'stdin', () => {
+        return { isTTY: true };
+      });
+      t.mock.method(Log, 'prompt', async () => {
+        return {
+          hasReadGuidelines: true,
+          value: true,
+          version: 'patch',
+          text: 'Patch release',
+          confirm: true,
+          push: true,
+        };
+      });
+      t.mock.method(app._git, 'hasUncommittedChanges', async () => {
+        return false;
+      });
+      t.mock.method(app._git, 'hasRemoteOrigin', async () => {
+        return true;
+      });
+      for (const method of ['commitFiles', 'createTag', 'pushTag', 'push']) {
+        t.mock.method(app._git, method, async () => {
+          if (method === failure) throw new Error(`${method} failed`);
+        });
+      }
+      const upload = t.mock.method(app, '_uploadBuildArchive', async ({ archiveStream }) => {
+        await extractArchive(t, archiveStream);
+      });
+      const stdout = t.mock.method(console, 'log', () => {});
+      const stderr = t.mock.method(console, 'error', () => {});
+
+      await publishHandler({ path: appPath, json: true });
+
+      assert.equal(upload.mock.callCount(), 1);
+      assert.equal(stdout.mock.callCount(), 1);
+      assert.deepEqual(JSON.parse(stdout.mock.calls[0].arguments[0]), {
+        id: 'com.test.node-basic',
+        version: '1.0.1',
+        buildId: 'build-1',
+        url: 'https://tools.developer.homey.app/apps/app/com.test.node-basic/build/build-1',
+      });
+      const diagnostics = stderr.mock.calls.map((call) => {
+        return call.arguments.join(' ');
+      });
+      assert.match(
+        diagnostics.join('\n'),
+        new RegExp(`optional Git step failed.*${failure} failed`),
+      );
+    });
+  }
+
   it('generates a publish workflow that prefers the developer token and accepts the legacy secret', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
 
@@ -67,16 +153,21 @@ describe('app publish characterization', () => {
     );
   });
 
-  it('builds the App Store payload and uploads the generated archive in headless mode', async (t) => {
+  it('builds the App Store payload and uploads the archive from Compose sources in headless mode', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
+    await fs.mkdir(path.join(appPath, '.homeycompose'));
+    await fs.rename(
+      path.join(appPath, 'app.json'),
+      path.join(appPath, '.homeycompose', 'app.json'),
+    );
     const app = new App(appPath);
     const { apiCalls, tokenCalls } = mockPublishApi(t);
     const validateLevels = [];
     const uploadCalls = [];
-    const originalValidate = app._validate.bind(app);
+    const originalValidate = app.validate.bind(app);
 
     setHeadless(t, '1');
-    t.mock.method(app, '_validate', async (options) => {
+    t.mock.method(app, 'validate', async (options) => {
       validateLevels.push(options.level);
       return await originalValidate(options);
     });
@@ -108,6 +199,29 @@ describe('app publish characterization', () => {
     assert.ok(uploadCalls[0].size > 0);
   });
 
+  it('uploads the validated archive even when another command replaces the build', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+    const app = new App(appPath);
+    const other = new App(appPath);
+    setHeadless(t, '1');
+    mockPublishApi(t);
+    t.mock.method(AthomApi, 'getProfile', async () => {
+      await other.prepareBuild({ copyAppProductionDependencies: false });
+      return { roleIds: [] };
+    });
+    t.mock.method(AthomApi, 'createDelegationToken', async () => {
+      await other.prepareBuild({ copyAppProductionDependencies: false });
+      return 'delegation-token';
+    });
+    t.mock.method(app, '_uploadBuildArchive', async ({ archiveStream }) => {
+      const archive = await extractArchive(t, archiveStream);
+      await fs.access(path.join(archive, 'node_modules', '.gitkeep'));
+    });
+
+    await app.publish();
+    await assert.rejects(other.prepareBuild({ skipBuild: true }), /homey app build/);
+  });
+
   it('uses verified validation for trusted app developers', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
     const app = new App(appPath);
@@ -115,7 +229,7 @@ describe('app publish characterization', () => {
 
     setHeadless(t, '1');
     mockPublishApi(t, { roleIds: ['app_developer_trusted'] });
-    t.mock.method(app, '_validate', async ({ level }) => {
+    t.mock.method(app, 'validate', async ({ level }) => {
       levels.push(level);
       return true;
     });
@@ -180,7 +294,7 @@ describe('app publish characterization', () => {
 
       throw new Error(`Unexpected prompt: ${name}`);
     });
-    t.mock.method(app, '_validate', async () => {
+    t.mock.method(app, 'validate', async () => {
       throw validationError;
     });
 

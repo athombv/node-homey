@@ -18,6 +18,19 @@ $ homey --help
 
 Or read the [getting started](https://apps.developer.homey.app/the-basics/getting-started) documentation.
 
+## App development guidance
+
+Run `homey app guide` from an app directory or pass `--path <app-directory>`.
+The guide reads the project and explains which files to edit, how to build
+and which validation level to use. It reads the editable manifest even when
+the generated root `app.json` is missing or stale. It leaves project files
+untouched. Outside an app directory it prints general guidance.
+
+`homey app create` includes an editable `AGENTS.md` by default for JavaScript,
+TypeScript and Python apps. It points coding agents to the installed CLI's guide.
+Answer no at the prompt or pass `--no-agents` to skip the file, including with
+`--yes` or `HOMEY_HEADLESS=1`. Existing projects can use the guide without this file.
+
 ## Connecting to Homey
 
 The CLI caches your profile and Homey list for five minutes. Run `homey list --refresh`
@@ -25,6 +38,37 @@ or `homey whoami --refresh` to update both. If you hit a rate limit, wait a minu
 
 USB discovery is off by default. Use `--usb` for one command, such as `homey app run --usb`,
 or set `HOMEY_USB=1` for your shell session. Use `--no-usb` to override it.
+
+## App manifests
+
+When `.homeycompose/app.json` exists, the CLI reads it to select the runtime.
+`homey app build`, `homey app validate` and `homey app run` generate the root
+`app.json` from Compose sources, even if the previous output is missing or invalid.
+Node.js apps using `--skip-build` still need a previously built app.
+
+Without `.homeycompose/app.json`, the root `app.json` remains the source manifest.
+
+## Reusing a Node.js build
+
+Run `homey app build` once. Then `homey app run --skip-build` and
+`homey app install --skip-build` validate and reuse the app in `.homeybuild/`.
+The CLI prints the app ID and version it will use. Rebuild to pick up source changes.
+Runtime settings in `env.json` and live widget previews still come from the project.
+Python apps always rebuild.
+
+Commands take an exclusive lock while preparing, validating and packing the build.
+If another command is using `.homeybuild/`, retry once it finishes. Publishing
+uploads the archive packed during validation, even if you rebuild during the upload.
+
+The CLI writes `.homeybuild/.homey-build-complete` after preparing production
+dependencies, compiling TypeScript when needed and passing validation. On reuse,
+it checks for this marker, compares the built app ID with the project's editable
+manifest and validates the build again. If you edit or delete files inside
+`.homeybuild/`, rebuild to restore them.
+
+Run `homey app build` again after upgrading from a CLI without this marker or
+after `app validate`, `app review` or `app translate` replaces the build with
+output that omits production dependencies.
 
 ## Reviewing an app
 
@@ -111,6 +155,55 @@ A Homey API key grants access to a specific Homey.
 The CLI and newly generated GitHub Actions workflows use `HOMEY_PAT` when `HOMEY_DEVELOPER_TOKEN`
 is unset or empty. Both names accept the same token. Existing workflows can keep using
 `HOMEY_PAT` until you update their secret references.
+
+### JSON results for automation
+
+Use `--json` to get the result of a version change or upload directly. The commands
+write one JSON object to stdout and send progress and interactive prompts to stderr.
+Check the exit status before using the result. Command failures exit with code 1
+and return an object such as `{"error":"Missing changelog for v1.2.4, and running in headless mode."}`.
+Argument parsing errors are reported by the CLI on stderr.
+
+```sh
+homey app version patch --changelog "Improve pairing" --json
+```
+
+```json
+{
+  "id": "com.example.app",
+  "previousVersion": "1.2.3",
+  "version": "1.2.4"
+}
+```
+
+With `--commit`, the CLI also creates a Git commit and tag. It commits the editable
+manifest, the generated root manifest if already tracked, and any requested
+changelog update. Version changes apply localized manifest fields without
+rewriting runtime locale files. If you omit the changelog and no English entry
+exists, the CLI uses the version bump message for the tag. A failed tag
+leaves the commit in place and returns an error. Check the commit before
+retrying a version bump. Set `HOMEY_HEADLESS=1` to skip the optional push prompt.
+
+For unattended uploads, set `HOMEY_HEADLESS=1` and provide an English changelog
+for the current version. Interactive confirmation still applies with `--json` alone.
+
+```sh
+HOMEY_HEADLESS=1 homey app publish --json
+```
+
+```json
+{
+  "id": "com.example.app",
+  "version": "1.2.4",
+  "buildId": "build-123",
+  "url": "https://tools.developer.homey.app/apps/app/com.example.app/build/build-123"
+}
+```
+
+The URL opens the uploaded build in Developer Tools. Uploading a build leaves
+the decision to release it to the developer. If an optional Git step fails after
+an interactive upload, the CLI warns on stderr in JSON mode and still returns
+the uploaded build ID and URL.
 
 ## Testing
 

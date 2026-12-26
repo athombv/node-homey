@@ -1,0 +1,101 @@
+name: Request a Developer Platform notification
+on:
+  workflow_call:
+    inputs:
+      operation:
+        type: string
+        required: true
+      release_tag:
+        type: string
+        required: true
+    secrets:
+      HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN:
+        required: true
+    outputs:
+      run_id:
+        value: ${{ jobs.dispatch.outputs.run_id }}
+
+permissions: {}
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      run_id: ${{ steps.request.outputs.run_id }}
+    steps:
+      - name: Request notification and wait for the result
+        id: request
+        env:
+          GH_TOKEN: ${{ secrets.HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN }}
+          OPERATION: ${{ inputs.operation }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          PREVIEW_REF: ${{ vars.HOMEY_PLATFORM_PREVIEW_REF || 'master' }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == 'athombv/node-homey' ]] || exit 1
+          product='homey'
+          ref=master
+          published=""
+          case "$OPERATION" in
+            validate|release)
+              [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/production ]] || exit 1 ;;
+            deployment|slack-release)
+              case "$GITHUB_EVENT_NAME/$GITHUB_REF" in
+                workflow_dispatch/refs/heads/develop|push/refs/heads/testing|push/refs/heads/production) ;;
+                *) exit 1 ;;
+              esac ;;
+            dashboard)
+              case "$GITHUB_REF" in
+                refs/heads/develop|refs/heads/testing|refs/heads/production) ;;
+                *) exit 1 ;;
+              esac
+              if [[ -n "$RELEASE_TAG" ]]; then published="$product@${RELEASE_TAG#v}"; fi ;;
+            slack-preview|slack-resend)
+              [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/develop ]] || exit 1
+              if [[ "$OPERATION" == slack-preview ]]; then ref="$PREVIEW_REF"; fi ;;
+            preview|community-preview|discord-preview|forum-preview)
+              [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] || exit 1
+              ref="$PREVIEW_REF" ;;
+            *) exit 1 ;;
+          esac
+          repo=athombv/homey-developer-platform
+          run_id="$(gh api --method POST "repos/$repo/actions/workflows/dashboard.yml/dispatches" \
+            -H "X-GitHub-Api-Version: 2026-03-10" -f "ref=$ref" \
+            -f "inputs[product]=$product" -f "inputs[operation]=$OPERATION" \
+            -f "inputs[release_tag]=$RELEASE_TAG" -f "inputs[source_run_id]=$GITHUB_RUN_ID" -f "inputs[published]=$published" \
+            --jq .workflow_run_id)"
+          [[ "$run_id" =~ ^[0-9]+$ ]] || exit 1
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "[Developer Platform run $run_id](https://github.com/$repo/actions/runs/$run_id)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Waiting for Developer Platform run $run_id"
+
+          # Retry reads only. A second dispatch could send another preview.
+          read_platform_run() {
+            local delay response
+            for delay in 0 2 4 8; do
+              if (( delay > 0 )); then sleep "$delay"; fi
+              # gh may print an error body on stdout. Only return successful reads.
+              if response="$(gh api "$@")"; then
+                printf '%s\n' "$response"
+                return 0
+              fi
+            done
+            echo "::error::Failed to read platform run $run_id after four attempts. Inspect it before retrying." >&2
+            return 1
+          }
+
+          run="repos/$repo/actions/runs/$run_id"
+          for _ in {1..100}; do
+            result="$(read_platform_run "$run" --jq '.conclusion // "pending"')"
+            [[ "$result" == pending ]] || break
+            sleep 15
+          done
+          if [[ "$result" == pending ]]; then
+            echo "::error::Timed out. Check platform run $run_id before retrying."
+            exit 1
+          fi
+          if [[ "$result" != success ]]; then
+            echo "::error::Platform run $run_id ended with $result. Inspect that run before retrying."
+            exit 1
+          fi

@@ -50,11 +50,8 @@ describe('CLI app handler characterization', () => {
 
     t.mock.method(AppFactory, 'getAppInstance', () => {
       return {
-        async preprocess(options) {
-          calls.push({ preprocess: options });
-        },
-        async validate(options) {
-          calls.push({ validate: options });
+        async prepareBuild(options) {
+          calls.push(options);
         },
       };
     });
@@ -68,13 +65,11 @@ describe('CLI app handler characterization', () => {
 
     assert.deepStrictEqual(calls, [
       {
-        preprocess: {
-          copyAppProductionDependencies: false,
-          dockerSocketPath: '/tmp/docker.sock',
-          findLinks: '/wheels',
-        },
+        copyAppProductionDependencies: false,
+        dockerSocketPath: '/tmp/docker.sock',
+        findLinks: '/wheels',
+        level: 'verified',
       },
-      { validate: { level: 'verified' } },
     ]);
     assert.deepStrictEqual(exits, [0]);
   });
@@ -140,7 +135,7 @@ describe('CLI app handler characterization', () => {
     assert.deepStrictEqual(exits, [0]);
   });
 
-  it('forwards publish options and exits successfully', async (t) => {
+  it('forwards publish options without forcing the process to exit', async (t) => {
     const calls = [];
     const exits = captureExit(t);
 
@@ -159,7 +154,28 @@ describe('CLI app handler characterization', () => {
     });
 
     assert.deepStrictEqual(calls, [{ dockerSocketPath: '/tmp/docker.sock', findLinks: '/wheels' }]);
-    assert.deepStrictEqual(exits, [0]);
+    assert.deepStrictEqual(exits, []);
+  });
+
+  it('reports a cancelled JSON publish explicitly', async (t) => {
+    const original = process.exitCode;
+    t.after(() => {
+      process.exitCode = original;
+    });
+    t.mock.getter(process, 'stdin', () => {
+      return { isTTY: true };
+    });
+    t.mock.method(AppFactory, 'getAppInstance', () => {
+      return { async publish() {} };
+    });
+    const stdout = t.mock.method(console, 'log', () => {});
+
+    await publishHandler({ json: true });
+
+    assert.equal(process.exitCode, 1);
+    assert.deepStrictEqual(JSON.parse(stdout.mock.calls[0].arguments[0]), {
+      error: 'Publish cancelled.',
+    });
   });
 
   it('logs a build error and exits with failure', async (t) => {

@@ -1,17 +1,39 @@
 import assert from 'node:assert';
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import { HomeyAPIV2 } from 'homey-api';
 
 import App from '../../lib/App.js';
+import AppFactory from '../../lib/AppFactory.js';
 import AppPython from '../../lib/AppPython.js';
 import Log from '../../lib/Log.js';
 import AthomApi from '../../services/AthomApi.js';
-import { copyFixtureApp } from './helpers.mjs';
+import { copyFixtureApp, extractArchive } from './helpers.mjs';
 import { createFakeHomey } from './fakes.mjs';
 
 describe('app run characterization', () => {
+  it('sends an assembled manifest to the remote runner from Compose sources alone', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    await fs.unlink(path.join(appPath, 'app.json'));
+    const app = AppFactory.getAppInstance(appPath);
+    const { calls, homey } = createFakeHomey();
+
+    t.mock.method(AthomApi, 'getActiveHomey', async () => {
+      return homey;
+    });
+    t.mock.method(App, 'monitorCtrlC', () => {});
+
+    await app.run({ remote: true });
+
+    const archivePath = await extractArchive(t, calls.runApp[0].app);
+    const manifest = App.getManifest({ appPath: archivePath });
+    assert.strictEqual(manifest.drivers[0].id, 'fixture');
+    assert.strictEqual(manifest.flow.actions[0].id, 'set_fixture');
+  });
+
   it('routes a local Homey to the Docker runner with all options', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
     const app = new App(appPath);
@@ -124,6 +146,21 @@ describe('app run characterization', () => {
 });
 
 describe('app install characterization', () => {
+  it('reuses a complete Compose build without the generated root manifest', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    await AppFactory.getAppInstance(appPath).build();
+    const rootManifest = path.join(appPath, 'app.json');
+    await fs.unlink(rootManifest);
+
+    const { calls, homey } = createFakeHomey();
+    await AppFactory.getAppInstance(appPath).install({ homey, skipBuild: true });
+
+    const archivePath = await extractArchive(t, calls.runApp[0].app);
+    const manifest = App.getManifest({ appPath: archivePath });
+    assert.strictEqual(manifest.drivers[0].id, 'fixture');
+    await assert.rejects(fs.access(rootManifest), { code: 'ENOENT' });
+  });
+
   it('preprocesses, validates, packs, and forwards install options', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
     const app = new App(appPath);
@@ -134,7 +171,7 @@ describe('app install characterization', () => {
     t.mock.method(app, 'preprocess', async () => {
       stages.push('preprocess');
     });
-    t.mock.method(app, '_validate', async () => {
+    t.mock.method(app, 'validate', async () => {
       stages.push('validate');
       return true;
     });
@@ -190,7 +227,7 @@ describe('app install characterization', () => {
     const exitCalls = [];
 
     t.mock.method(app, 'preprocess', async () => {});
-    t.mock.method(app, '_validate', async () => {
+    t.mock.method(app, 'validate', async () => {
       return true;
     });
     t.mock.method(app, '_getPackStream', async () => {
@@ -259,13 +296,16 @@ describe('Python app run characterization', () => {
     const appPath = await copyFixtureApp(t, 'python-basic');
     const app = new AppPython(appPath);
     const calls = [];
-    const skipBuild = true;
 
     t.mock.method(app, 'preprocess', async (options) => {
       calls.push(options);
     });
 
-    await app.buildForLocalRunner(skipBuild, {
+    await fs.mkdir(app._homeyBuildPath);
+    await fs.copyFile(path.join(appPath, 'app.json'), path.join(app._homeyBuildPath, 'app.json'));
+    t.mock.method(app, 'validate', async () => {});
+    await app.buildForLocalRunner({
+      skipBuild: true,
       findLinks: '/wheels',
       dockerSocketPath: '/tmp/docker.sock',
     });
