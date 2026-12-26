@@ -32,10 +32,11 @@ describe('Compose fixture characterization', () => {
     await assert.rejects(fs.access(root), { code: 'ENOENT' });
     await assert.rejects(fs.access(path.join(appPath, '.homeybuild')), { code: 'ENOENT' });
 
-    const generated = await HomeyCompose.buildIfUsed(App, appPath);
+    await new App(appPath).build();
 
-    assert.equal(generated, root);
-    assert.equal(await fs.readFile(root, 'utf8'), JSON.stringify(manifest, null, 2));
+    await assert.rejects(fs.access(root), { code: 'ENOENT' });
+    const output = await fs.readFile(path.join(appPath, '.homeybuild', 'app.json'), 'utf8');
+    assert.equal(output, JSON.stringify(manifest, null, 2));
     assert.deepEqual(JSON.parse(await fs.readFile(locale, 'utf8')), { pairing: 'Welcome' });
     assert.ok(progress.mock.callCount() > 0);
   });
@@ -64,9 +65,12 @@ describe('Compose fixture characterization', () => {
       ]);
       await assert.rejects(fs.access(output), { code: 'ENOENT' });
 
-      await HomeyCompose.buildIfUsed(App, appPath, { writeLocales: false });
+      await new App(appPath).version('patch');
+      await assert.rejects(fs.access(output), { code: 'ENOENT' });
 
-      assert.deepStrictEqual(App.getManifest({ appPath }), manifest);
+      const built = await HomeyCompose.buildIfUsed(App, appPath);
+
+      assert.deepStrictEqual(built, { ...manifest, version: '1.0.1' });
       assert.equal(
         await fs.readFile(path.join(output, 'start.html'), 'utf8'),
         'start.assets/icon.svg',
@@ -78,21 +82,21 @@ describe('Compose fixture characterization', () => {
     });
   }
 
-  it('updates and restores the source version and regenerates the root manifest', async (t) => {
+  it('updates and restores the source version without generating a root manifest', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-compose-esm');
     const app = new App(appPath);
     await fs.unlink(path.join(appPath, 'app.json'));
 
     const { undo } = await app.version('patch');
     assert.strictEqual(App.getComposeManifest({ appPath }).version, '1.0.1');
-    assert.strictEqual(App.getManifest({ appPath }).version, '1.0.1');
+    await assert.rejects(fs.access(path.join(appPath, 'app.json')), { code: 'ENOENT' });
 
     await undo();
     assert.strictEqual(App.getComposeManifest({ appPath }).version, '1.0.0');
-    assert.strictEqual(App.getManifest({ appPath }).version, '1.0.0');
+    await assert.rejects(fs.access(path.join(appPath, 'app.json')), { code: 'ENOENT' });
   });
 
-  it('restores the original source bytes when version regeneration fails', async (t) => {
+  it('leaves the original version untouched on a Compose error', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-compose-esm');
     const source = path.join(appPath, '.homeycompose', 'app.json');
     const before = await fs.readFile(source);
@@ -128,11 +132,14 @@ describe('Compose fixture characterization', () => {
   it('generates the same manifest repeatedly from Compose sources', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-compose-esm');
 
-    await HomeyCompose.buildIfUsed(App, appPath);
-    const firstManifestText = await fs.readFile(path.join(appPath, 'app.json'), 'utf8');
+    const app = new App(appPath);
+    const output = path.join(appPath, '.homeybuild', 'app.json');
 
-    await HomeyCompose.buildIfUsed(App, appPath);
-    const secondManifestText = await fs.readFile(path.join(appPath, 'app.json'), 'utf8');
+    await app.build();
+    const firstManifestText = await fs.readFile(output, 'utf8');
+
+    await app.build();
+    const secondManifestText = await fs.readFile(output, 'utf8');
     const manifest = JSON.parse(secondManifestText);
 
     assert.strictEqual(secondManifestText, firstManifestText);
@@ -164,7 +171,8 @@ describe('Compose fixture characterization', () => {
     );
 
     await new App(appPath).version('patch');
-    assert.equal(App.getManifest({ appPath }).name.en, 'Localized fixture');
+    const current = await HomeyCompose.composeManifest(App, appPath);
+    assert.equal(current.name.en, 'Localized fixture');
     assert.equal(await fs.readFile(en, 'utf8'), before);
 
     await HomeyCompose.buildIfUsed(App, appPath);
@@ -187,6 +195,13 @@ describe('Compose fixture characterization', () => {
 
     assert.equal(manifest.drivers[0].name.nl, 'Fixture-apparaat');
     assert.equal(manifest._comment, undefined);
+
+    await new App(appPath).build();
+
+    assert.deepStrictEqual(
+      App.getManifest({ appPath: path.join(appPath, '.homeybuild') }),
+      manifest,
+    );
     assert.equal(await fs.readFile(root, 'utf8'), before);
   });
 

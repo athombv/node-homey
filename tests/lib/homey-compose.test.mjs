@@ -76,15 +76,13 @@ describe('HomeyCompose', () => {
       },
     });
 
-    await HomeyCompose.buildIfUsed(
+    const appJson = await HomeyCompose.buildIfUsed(
       {
         hasHomeyCompose: () => true,
         usesModules: () => false,
       },
       appPath,
     );
-
-    const appJson = JSON.parse(await fs.readFile(path.join(appPath, 'app.json'), 'utf8'));
 
     assert.deepStrictEqual(appJson.capabilities.alarm_test.title, {
       en: 'Alarm Test',
@@ -139,7 +137,7 @@ describe('HomeyCompose', () => {
       },
     });
 
-    await HomeyCompose.buildIfUsed(
+    const appJson = await HomeyCompose.buildIfUsed(
       {
         hasHomeyCompose: () => true,
         usesModules: () => false,
@@ -147,7 +145,6 @@ describe('HomeyCompose', () => {
       appPath,
     );
 
-    const appJson = JSON.parse(await fs.readFile(path.join(appPath, 'app.json'), 'utf8'));
     const [zigbeeDriver, zwaveDriver] = appJson.drivers;
 
     assert.deepStrictEqual(zigbeeDriver.zigbee.devices.second.settings, [

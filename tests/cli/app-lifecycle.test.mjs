@@ -71,14 +71,11 @@ describe('CLI app lifecycle fixtures', () => {
     assertSuccess(result, `homey app validate --path ${appPath}`);
     assert.match(result.stdout, /App validated successfully against level `debug`/);
 
-    const manifest = JSON.parse(await fs.readFile(path.join(appPath, 'app.json'), 'utf8'));
-    assert.strictEqual(manifest.esm, true);
-    assert.strictEqual(manifest.drivers[0].id, 'fixture');
-    assert.strictEqual(manifest.flow.actions[0].id, 'set_fixture');
+    await assert.rejects(fs.access(path.join(appPath, 'app.json')), { code: 'ENOENT' });
     await assert.rejects(fs.access(path.join(appPath, '.homeybuild')), { code: 'ENOENT' });
   });
 
-  it('builds over malformed output when Compose supplies the app name through locales', async (t) => {
+  it('ignores malformed root output when Compose supplies the app name through locales', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-compose-esm');
     const homeyHome = createIsolatedHomeyHome();
     t.after(() => {
@@ -98,7 +95,13 @@ describe('CLI app lifecycle fixtures', () => {
     const result = runHomey(['app', 'build', '--path', appPath], homeyHome, { timeout: 30000 });
 
     assertSuccess(result, 'homey app build');
-    const manifest = JSON.parse(await fs.readFile(path.join(appPath, 'app.json'), 'utf8'));
+    assert.strictEqual(await fs.readFile(path.join(appPath, 'app.json'), 'utf8'), '{');
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(appPath, '.homeybuild', 'app.json'), 'utf8'),
+    );
+    assert.strictEqual(manifest.esm, true);
+    assert.strictEqual(manifest.drivers[0].id, 'fixture');
+    assert.strictEqual(manifest.flow.actions[0].id, 'set_fixture');
     assert.strictEqual(manifest.name.en, 'Localized app');
     assert.strictEqual(await fs.readFile(sourcePath, 'utf8'), JSON.stringify(source));
   });

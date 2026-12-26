@@ -110,7 +110,7 @@ describe('homey app guide', () => {
       assertSuccess(result, 'app guide');
       assert.match(result.stdout, /Compose ESM v1\.0\.0/);
       assert.doesNotMatch(result.stdout, /Warning|Restore/);
-      assert.match(result.stdout, /Homey Compose generates the root `app\.json`/);
+      assert.match(result.stdout, /Builds write `\.homeybuild\/app\.json`/);
       if (problem === 'missing') {
         await assert.rejects(fs.access(rootPath), { code: 'ENOENT' });
       } else {
