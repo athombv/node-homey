@@ -58,6 +58,23 @@ describe('app command JSON output', () => {
     assert.equal(await fs.readFile(path.join(build, 'app.json'), 'utf8'), 'previous build');
   });
 
+  it('uses the Python runtime even when project tooling uses ES modules', async (t) => {
+    const appPath = await copyFixtureApp(t, 'python-basic');
+    await fs.mkdir(path.join(appPath, '.homeycompose'));
+    await fs.rename(
+      path.join(appPath, 'app.json'),
+      path.join(appPath, '.homeycompose', 'app.json'),
+    );
+    await fs.writeFile(path.join(appPath, 'package.json'), '{"type":"module"}');
+
+    const result = runApp(t, appPath, ['manifest', '--json']);
+
+    assert.equal(result.status, 0, result.stderr);
+    const manifest = JSON.parse(result.stdout);
+    assert.equal(manifest.runtime, 'python');
+    assert.equal(manifest.esm, undefined);
+  });
+
   it('prints a plain app manifest with or without --json', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
     const expected = JSON.parse(await fs.readFile(path.join(appPath, 'app.json'), 'utf8'));
