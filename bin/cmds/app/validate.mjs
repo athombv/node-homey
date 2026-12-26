@@ -25,12 +25,10 @@ export const builder = (yargs) => {
 export const handler = async (yargs) => {
   try {
     const app = AppFactory.getAppInstance(yargs.path);
-    await app.preprocess({
+    await app.prepareBuild({
       copyAppProductionDependencies: app instanceof AppPython,
       dockerSocketPath: yargs.dockerSocketPath,
       findLinks: yargs.findLinks,
-    });
-    await app.validate({
       level: yargs.level,
     });
     process.exit(0);

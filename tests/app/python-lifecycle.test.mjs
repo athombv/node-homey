@@ -102,7 +102,7 @@ describe('Python lifecycle characterization', () => {
     t.mock.method(app, 'preprocess', async (options) => {
       preprocessCalls.push(options);
     });
-    t.mock.method(app, '_validate', async () => {
+    t.mock.method(app, 'validate', async () => {
       return true;
     });
     t.mock.method(app, '_getPackStream', async (options) => {

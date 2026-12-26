@@ -35,6 +35,28 @@ Node.js apps using `--skip-build` still need a previously built app.
 
 Without `.homeycompose/app.json`, the root `app.json` remains the source manifest.
 
+## Reusing a Node.js build
+
+Run `homey app build` once. Then `homey app run --skip-build` and
+`homey app install --skip-build` validate and reuse the app in `.homeybuild/`.
+The CLI prints the app ID and version it will use. Rebuild to pick up source changes.
+Runtime settings in `env.json` and live widget previews still come from the project.
+Python apps always rebuild.
+
+Commands take an exclusive lock while preparing, validating and packing the build.
+If another command is using `.homeybuild/`, retry once it finishes. Publishing
+uploads the archive packed during validation, even if you rebuild during the upload.
+
+The CLI writes `.homeybuild/.homey-build-complete` after preparing production
+dependencies, compiling TypeScript when needed and passing validation. On reuse,
+it checks for this marker, compares the built app ID with the project's editable
+manifest and validates the build again. If you edit or delete files inside
+`.homeybuild/`, rebuild to restore them.
+
+Run `homey app build` again after upgrading from a CLI without this marker or
+after `app validate`, `app review` or `app translate` replaces the build with
+output that omits production dependencies.
+
 ## Reviewing an app
 
 Run `homey app review` from an app directory. The default uses `OPENAI_API_KEY` with

@@ -146,15 +146,19 @@ describe('app run characterization', () => {
 });
 
 describe('app install characterization', () => {
-  it('requires an existing root manifest when skipping the Node.js build', async (t) => {
+  it('reuses a complete Compose build without the generated root manifest', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-compose-esm');
-    const app = AppFactory.getAppInstance(appPath);
-    const { calls, homey } = createFakeHomey();
-    await app.preprocess({ copyAppProductionDependencies: false });
-    await fs.unlink(path.join(appPath, 'app.json'));
+    await AppFactory.getAppInstance(appPath).build();
+    const rootManifest = path.join(appPath, 'app.json');
+    await fs.unlink(rootManifest);
 
-    await assert.rejects(app.install({ homey, skipBuild: true }), /app\.json/);
-    assert.strictEqual(calls.runApp.length, 0);
+    const { calls, homey } = createFakeHomey();
+    await AppFactory.getAppInstance(appPath).install({ homey, skipBuild: true });
+
+    const archivePath = await extractArchive(t, calls.runApp[0].app);
+    const manifest = App.getManifest({ appPath: archivePath });
+    assert.strictEqual(manifest.drivers[0].id, 'fixture');
+    await assert.rejects(fs.access(rootManifest), { code: 'ENOENT' });
   });
 
   it('preprocesses, validates, packs, and forwards install options', async (t) => {
@@ -167,7 +171,7 @@ describe('app install characterization', () => {
     t.mock.method(app, 'preprocess', async () => {
       stages.push('preprocess');
     });
-    t.mock.method(app, '_validate', async () => {
+    t.mock.method(app, 'validate', async () => {
       stages.push('validate');
       return true;
     });
@@ -223,7 +227,7 @@ describe('app install characterization', () => {
     const exitCalls = [];
 
     t.mock.method(app, 'preprocess', async () => {});
-    t.mock.method(app, '_validate', async () => {
+    t.mock.method(app, 'validate', async () => {
       return true;
     });
     t.mock.method(app, '_getPackStream', async () => {
@@ -292,13 +296,16 @@ describe('Python app run characterization', () => {
     const appPath = await copyFixtureApp(t, 'python-basic');
     const app = new AppPython(appPath);
     const calls = [];
-    const skipBuild = true;
 
     t.mock.method(app, 'preprocess', async (options) => {
       calls.push(options);
     });
 
-    await app.buildForLocalRunner(skipBuild, {
+    await fs.mkdir(app._homeyBuildPath);
+    await fs.copyFile(path.join(appPath, 'app.json'), path.join(app._homeyBuildPath, 'app.json'));
+    t.mock.method(app, 'validate', async () => {});
+    await app.buildForLocalRunner({
+      skipBuild: true,
       findLinks: '/wheels',
       dockerSocketPath: '/tmp/docker.sock',
     });

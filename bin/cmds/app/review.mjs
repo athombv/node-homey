@@ -271,8 +271,10 @@ async function validateForPublish(appPath, { quiet }) {
   if (quiet) console.log = console.error;
   try {
     const app = AppFactory.getAppInstance(appPath);
-    await app.preprocess({ copyAppProductionDependencies: app instanceof AppPython });
-    await app.validate({ level: 'publish' });
+    await app.prepareBuild({
+      copyAppProductionDependencies: app instanceof AppPython,
+      level: 'publish',
+    });
   } finally {
     console.log = consoleLog;
   }

@@ -50,11 +50,8 @@ describe('CLI app handler characterization', () => {
 
     t.mock.method(AppFactory, 'getAppInstance', () => {
       return {
-        async preprocess(options) {
-          calls.push({ preprocess: options });
-        },
-        async validate(options) {
-          calls.push({ validate: options });
+        async prepareBuild(options) {
+          calls.push(options);
         },
       };
     });
@@ -68,13 +65,11 @@ describe('CLI app handler characterization', () => {
 
     assert.deepStrictEqual(calls, [
       {
-        preprocess: {
-          copyAppProductionDependencies: false,
-          dockerSocketPath: '/tmp/docker.sock',
-          findLinks: '/wheels',
-        },
+        copyAppProductionDependencies: false,
+        dockerSocketPath: '/tmp/docker.sock',
+        findLinks: '/wheels',
+        level: 'verified',
       },
-      { validate: { level: 'verified' } },
     ]);
     assert.deepStrictEqual(exits, [0]);
   });
