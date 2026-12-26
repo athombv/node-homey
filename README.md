@@ -72,9 +72,15 @@ it checks for this marker, compares the built app ID with the project's editable
 manifest and validates the build again. If you edit or delete files inside
 `.homeybuild/`, rebuild to restore them.
 
-Run `homey app build` again after upgrading from a CLI without this marker or
-after `app validate`, `app review` or `app translate` replaces the build with
-output that omits production dependencies.
+Rebuild once after upgrading from a CLI without this marker. `app validate`,
+`app review` and `app translate` check the current project and preserve any
+existing build. They do not update the files reused by `--skip-build`.
+
+During validation, the CLI temporarily moves an existing build to
+`.homeybuild-validation/.homeybuild/` so TypeScript scripts can write to
+`.homeybuild/`. It restores the previous build even when validation fails.
+If a process stops during validation, move `.homeybuild-validation/` aside
+before retrying. It contains the saved build when one was available.
 
 ## Reviewing an app
 

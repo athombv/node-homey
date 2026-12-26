@@ -93,18 +93,92 @@ describe('reusing a Node.js build', () => {
     );
   });
 
-  it('rejects missing and validation-only output even after a previous full build', async (t) => {
+  it('does not turn a validation into a reusable build', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
     const app = new App(appPath);
     const { homey, calls } = createFakeHomey();
     await assert.rejects(app.install({ homey, skipBuild: true }), /homey app build/);
 
-    await app.build();
-    await app.prepareBuild({ copyAppProductionDependencies: false });
+    await app.validateProject();
 
     await assert.rejects(app.install({ homey, skipBuild: true }), /homey app build/);
     await assert.rejects(app.buildForLocalRunner({ skipBuild: true }), /homey app build/);
     assert.equal(calls.runApp.length, 0);
+  });
+
+  it('validates current sources while preserving the previous runnable build', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    const app = new App(appPath);
+    await app.build();
+    await app.version('patch');
+
+    const manifest = await app.validateProject();
+
+    assert.equal(manifest.version, '1.0.1');
+    assert.equal(manifest.drivers[0].id, 'fixture');
+    await assert.rejects(fs.access(path.join(appPath, '.homeybuild-validation')), {
+      code: 'ENOENT',
+    });
+
+    const { homey, calls } = createFakeHomey();
+    await app.install({ homey, skipBuild: true });
+    const archive = await extractArchive(t, calls.runApp[0].app);
+
+    assert.equal(App.getManifest({ appPath: archive }).version, '1.0.0');
+    await fs.access(path.join(archive, 'node_modules', 'homey'));
+  });
+
+  it('restores the build on validation and compilation failures', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+    const app = new App(appPath);
+    await app.build();
+    const entry = path.join(appPath, '.homeybuild', 'app.js');
+    const original = await fs.readFile(entry, 'utf8');
+    await fs.unlink(path.join(appPath, 'assets', 'icon.svg'));
+
+    await assert.rejects(app.validateProject(), /icon\.svg/);
+    await app.prepareBuild({ skipBuild: true });
+
+    t.mock.method(App, 'usesTypeScript', () => {
+      return true;
+    });
+    t.mock.method(App, 'transpileToTypescript', async () => {
+      await fs.writeFile(entry, 'incomplete output');
+      throw new Error('compile failed');
+    });
+
+    await assert.rejects(app.validateProject(), /compile failed/);
+    await app.prepareBuild({ skipBuild: true });
+    assert.equal(await fs.readFile(entry, 'utf8'), original);
+  });
+
+  it('leaves the build intact if it cannot be moved aside', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+    const app = new App(appPath);
+    await app.build();
+    t.mock.method(fs, 'rename', async () => {
+      throw new Error('build in use');
+    });
+
+    await assert.rejects(app.validateProject(), /build in use/);
+
+    await fs.access(path.join(appPath, '.homeybuild', '.homey-build-complete'));
+    await assert.rejects(fs.access(path.join(appPath, '.homeybuild-validation')), {
+      code: 'ENOENT',
+    });
+  });
+
+  it('keeps an interrupted validation backup available for recovery', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+    const app = new App(appPath);
+    await app.build();
+    const saved = path.join(appPath, '.homeybuild-validation', '.homeybuild');
+    await fs.mkdir(path.dirname(saved));
+    await fs.rename(path.join(appPath, '.homeybuild'), saved);
+
+    await assert.rejects(app.validateProject(), /saved build.*homeybuild-validation/);
+    await assert.rejects(app.build(), /saved build.*homeybuild-validation/);
+    await fs.access(path.join(saved, '.homey-build-complete'));
   });
 
   it('blocks competing validation until the validated archive has been packed', async (t) => {
@@ -113,7 +187,7 @@ describe('reusing a Node.js build', () => {
     const other = new App(appPath);
     const { homey, calls } = createFakeHomey();
     const validateOnly = () => {
-      return other.prepareBuild({ copyAppProductionDependencies: false });
+      return other.validateProject();
     };
 
     const validate = app.validate.bind(app);
@@ -131,7 +205,7 @@ describe('reusing a Node.js build', () => {
     await validateOnly();
     const archive = await extractArchive(t, calls.runApp[0].app);
     await fs.access(path.join(archive, 'node_modules', '.gitkeep'));
-    await assert.rejects(other.install({ homey, skipBuild: true }), /homey app build/);
+    await other.prepareBuild({ skipBuild: true });
   });
 
   it('rejects an interrupted build even when the manifest and dependencies were copied', async (t) => {

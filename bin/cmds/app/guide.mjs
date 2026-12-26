@@ -74,7 +74,7 @@ async function projectGuidance(appPath) {
   if (runtime === 'nodejs') {
     lines.push(
       '- `homey app run --skip-build` and `homey app install --skip-build` reuse a complete build.',
-      '  Run `homey app build` again after validation or to pick up source changes.',
+      '  Validation preserves that build. Rebuild to pick up source changes.',
     );
   }
 
