@@ -6,9 +6,78 @@ import { describe, it } from 'node:test';
 import App from '../../lib/App.js';
 import Translate from '../../lib/app/Translate.js';
 import HomeyCompose from '../../lib/HomeyCompose.js';
+import Log from '../../lib/Log.js';
 import { copyFixtureApp } from './helpers.mjs';
 
 describe('Compose fixture characterization', () => {
+  it('assembles the generated manifest without writing files or logging progress', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    const root = path.join(appPath, 'app.json');
+    const locale = path.join(appPath, 'locales', 'en.json');
+    const before = await fs.readFile(locale, 'utf8');
+    const progress = t.mock.method(Log, 'info');
+    await fs.unlink(root);
+    await fs.writeFile(
+      path.join(appPath, '.homeycompose', 'locales', 'en.json'),
+      JSON.stringify({ $app: { name: 'Localized fixture' }, pairing: 'Welcome' }),
+    );
+
+    const manifest = await HomeyCompose.composeManifest(App, appPath);
+
+    assert.equal(progress.mock.callCount(), 0);
+    assert.equal(manifest.name.en, 'Localized fixture');
+    assert.equal(manifest.esm, true);
+    assert.equal(manifest.flow.actions[0].title.nl, 'Stel de fixture in');
+    assert.equal(await fs.readFile(locale, 'utf8'), before);
+    await assert.rejects(fs.access(root), { code: 'ENOENT' });
+    await assert.rejects(fs.access(path.join(appPath, '.homeybuild')), { code: 'ENOENT' });
+
+    const generated = await HomeyCompose.buildIfUsed(App, appPath);
+
+    assert.equal(generated, root);
+    assert.equal(await fs.readFile(root, 'utf8'), JSON.stringify(manifest, null, 2));
+    assert.deepEqual(JSON.parse(await fs.readFile(locale, 'utf8')), { pairing: 'Welcome' });
+    assert.ok(progress.mock.callCount() > 0);
+  });
+
+  for (const kind of ['pair', 'repair']) {
+    it(`resolves ${kind} options but only generates HTML and assets on build`, async (t) => {
+      const appPath = await copyFixtureApp(t, 'node-compose-esm');
+      const template = path.join(appPath, '.homeycompose', 'drivers', kind, 'welcome');
+      const driver = path.join(appPath, 'drivers', 'fixture');
+      const output = path.join(driver, kind);
+      await fs.mkdir(path.join(template, 'assets'), { recursive: true });
+      await fs.writeFile(path.join(template, 'index.html'), '{{assets}}/icon.svg');
+      await fs.writeFile(path.join(template, 'assets', 'icon.svg'), '<svg/>');
+      await fs.writeFile(
+        path.join(driver, 'driver.compose.json'),
+        JSON.stringify({
+          [kind]: [{ id: 'start', $template: 'welcome' }],
+          [`$${kind}Options`]: { start: { title: 'Welcome' } },
+        }),
+      );
+
+      const manifest = await HomeyCompose.composeManifest(App, appPath);
+
+      assert.deepStrictEqual(manifest.drivers[0][kind], [
+        { id: 'start', options: { title: 'Welcome' } },
+      ]);
+      await assert.rejects(fs.access(output), { code: 'ENOENT' });
+
+      await HomeyCompose.buildIfUsed(App, appPath, { writeLocales: false });
+
+      assert.deepStrictEqual(App.getManifest({ appPath }), manifest);
+      assert.equal(
+        await fs.readFile(path.join(output, 'start.html'), 'utf8'),
+        'start.assets/icon.svg',
+      );
+      assert.equal(
+        await fs.readFile(path.join(output, 'start.assets', 'icon.svg'), 'utf8'),
+        '<svg/>',
+      );
+    });
+  }
+
   it('updates and restores the source version and regenerates the root manifest', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-compose-esm');
     const app = new App(appPath);
@@ -108,12 +177,27 @@ describe('Compose fixture characterization', () => {
     assert.equal(await fs.readFile(en, 'utf8'), formatted);
   });
 
+  it('assembles legacy Compose projects without overwriting their source manifest', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    const root = path.join(appPath, 'app.json');
+    await fs.rename(path.join(appPath, '.homeycompose', 'app.json'), root);
+    const before = await fs.readFile(root, 'utf8');
+
+    const manifest = await HomeyCompose.composeManifest(App, appPath);
+
+    assert.equal(manifest.drivers[0].name.nl, 'Fixture-apparaat');
+    assert.equal(manifest._comment, undefined);
+    assert.equal(await fs.readFile(root, 'utf8'), before);
+  });
+
   it('does not change a non-Compose app', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
     const before = await fs.readFile(path.join(appPath, 'app.json'), 'utf8');
 
+    const manifest = await HomeyCompose.composeManifest(App, appPath);
     await HomeyCompose.buildIfUsed(App, appPath);
 
+    assert.deepStrictEqual(manifest, JSON.parse(before));
     assert.strictEqual(await fs.readFile(path.join(appPath, 'app.json'), 'utf8'), before);
   });
 });
