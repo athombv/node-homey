@@ -56,9 +56,11 @@ describe('runner container characterization', () => {
       return '172.17.0.1';
     });
 
+    const runnerPath = path.join(appPath, '.runner');
     await app.startRunnerContainer(
       'session-1',
       { id: 'com.test.node-basic', version: '1.0.0', runtime: 'nodejs' },
+      runnerPath,
       { API_KEY: 'fixture' },
       31000,
       9229,
@@ -88,7 +90,12 @@ describe('runner container characterization', () => {
     assert.deepStrictEqual(run.options.HostConfig.PortBindings['9229/tcp'], [{ HostPort: '9229' }]);
     assert.deepStrictEqual(run.options.HostConfig.PortBindings['6113/tcp'], [{ HostPort: '6113' }]);
     assert.deepStrictEqual(run.options.HostConfig.PortBindings['5683/udp'], [{ HostPort: '5683' }]);
-    assert.ok(run.options.HostConfig.Binds.includes(`${app._homeyBuildPath}:/app:ro,z`));
+    assert.ok(run.options.HostConfig.Binds.includes(`${runnerPath}:/app:ro,z`));
+    assert.ok(
+      run.options.HostConfig.Binds.includes(
+        `${path.join(runnerPath, 'node_modules')}:/app/node_modules/:rw,z`,
+      ),
+    );
     assert.ok(run.options.HostConfig.Binds.includes('/tmp/homey-fixture:/tmp:rw,z'));
     assert.ok(run.options.HostConfig.Binds.includes('/tmp/homey-userdata:/userdata:rw,z'));
     assert.ok(
@@ -114,9 +121,11 @@ describe('runner container characterization', () => {
       return '172.17.0.1';
     });
 
+    const runnerPath = path.join(appPath, '.runner');
     await app.startRunnerContainer(
       'session-python',
       { id: 'com.test.python-basic', version: '1.0.0', runtime: 'python' },
+      runnerPath,
       {},
       32000,
       undefined,
@@ -142,7 +151,9 @@ describe('runner container characterization', () => {
       '6113/tcp': [{ HostPort: '6113' }],
       '5683/udp': [{ HostPort: '5683' }],
     });
-    assert.ok(run.options.HostConfig.Binds.includes(`${app._homeyBuildPath}:/app`));
+    assert.ok(run.options.HostConfig.Binds.includes(`${runnerPath}:/app`));
+    await fs.access(path.join(runnerPath, '.venv'));
+    await assert.rejects(fs.access(app._homeyBuildPath), { code: 'ENOENT' });
     assert.ok(run.options.HostConfig.Binds.includes('/tmp/python-userdata:/userdata:rw,z'));
 
     if (process.getuid !== undefined) {
@@ -171,6 +182,7 @@ describe('runner container characterization', () => {
         return app.startRunnerContainer(
           'session-1',
           { id: 'com.test.node-basic', version: '1.0.0', runtime: 'nodejs' },
+          path.join(appPath, '.runner'),
           {},
           31000,
           9229,

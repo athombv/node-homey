@@ -1,5 +1,8 @@
 import assert from 'node:assert';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs/promises';
 import os from 'node:os';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import Docker from 'dockerode';
@@ -9,6 +12,42 @@ import Settings from '../../services/Settings.js';
 import { createFakeDocker } from '../app/fakes.mjs';
 
 describe('DockerHelper characterization', () => {
+  it('cleans the session directory after a copy error', async () => {
+    let directory;
+
+    await assert.rejects(
+      DockerHelper.withRunnerDirectory(async (runnerPath) => {
+        directory = path.dirname(runnerPath);
+        await DockerHelper.copyRunnerBuild(path.join(directory, 'missing'), runnerPath);
+      }),
+      { code: 'ENOENT' },
+    );
+
+    await assert.rejects(fs.access(directory), { code: 'ENOENT' });
+  });
+
+  it('cleans a Docker session when the CLI exits directly', async () => {
+    const script = `
+      const fs = require('node:fs');
+      const path = require('node:path');
+      const DockerHelper = require('./lib/DockerHelper');
+      DockerHelper.withRunnerDirectory(async (runnerPath) => {
+        fs.mkdirSync(runnerPath);
+        fs.writeSync(1, path.dirname(runnerPath));
+        process.exit(0);
+      });
+    `;
+
+    const child = spawnSync(process.execPath, ['-e', script], {
+      cwd: new URL('../../', import.meta.url),
+      encoding: 'utf8',
+    });
+
+    assert.strictEqual(child.status, 0, child.stderr);
+    assert.ok(child.stdout);
+    await assert.rejects(fs.access(child.stdout), { code: 'ENOENT' });
+  });
+
   it('normalizes Docker port specifications into exposed ports and host bindings', () => {
     const configuration = DockerHelper.createPortConfiguration([6113, '5683/udp']);
 
