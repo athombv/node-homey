@@ -8,6 +8,7 @@ import { describe, it } from 'node:test';
 import Docker from 'dockerode';
 
 import DockerHelper from '../../lib/DockerHelper.js';
+import { withTemporaryBuild } from '../../lib/app/temporaryBuild.js';
 import Settings from '../../services/Settings.js';
 import { createFakeDocker } from '../app/fakes.mjs';
 
@@ -16,7 +17,7 @@ describe('DockerHelper characterization', () => {
     let directory;
 
     await assert.rejects(
-      DockerHelper.withRunnerDirectory(process.cwd(), async (runnerPath) => {
+      withTemporaryBuild(process.cwd(), async (runnerPath) => {
         directory = path.dirname(runnerPath);
         await DockerHelper.copyRunnerBuild(path.join(directory, 'missing'), runnerPath);
       }),
@@ -30,8 +31,8 @@ describe('DockerHelper characterization', () => {
     const script = `
       const fs = require('node:fs');
       const path = require('node:path');
-      const DockerHelper = require('./lib/DockerHelper');
-      DockerHelper.withRunnerDirectory(process.cwd(), async (runnerPath) => {
+      const { withTemporaryBuild } = require('./lib/app/temporaryBuild');
+      withTemporaryBuild(process.cwd(), async (runnerPath) => {
         fs.mkdirSync(runnerPath);
         fs.writeSync(1, path.dirname(runnerPath));
         process.exit(0);

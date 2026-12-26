@@ -10,6 +10,7 @@ import { describe, it } from 'node:test';
 import App from '../../lib/App.js';
 import AppFactory from '../../lib/AppFactory.js';
 import DockerHelper from '../../lib/DockerHelper.js';
+import { withTemporaryBuild } from '../../lib/app/temporaryBuild.js';
 import { createFakeHomey } from './fakes.mjs';
 import { copyFixtureApp, createManifestApp, extractArchive, listTree } from './helpers.mjs';
 
@@ -104,7 +105,7 @@ describe('reusing a Node.js build', () => {
         return tmp;
       });
 
-      await DockerHelper.withRunnerDirectory(appPath, async (runnerPath) => {
+      await withTemporaryBuild(appPath, async (runnerPath) => {
         await app.buildForLocalRunner({ skipBuild: true }, runnerPath);
         await app.build();
 
@@ -132,7 +133,7 @@ describe('reusing a Node.js build', () => {
     for (const target of ['.prebuilt', output]) {
       await fs.symlink(target, app._homeyBuildPath, 'dir');
 
-      await DockerHelper.withRunnerDirectory(appPath, async (runnerPath) => {
+      await withTemporaryBuild(appPath, async (runnerPath) => {
         const manifest = await app.buildForLocalRunner({ skipBuild: true }, runnerPath);
         await fs.writeFile(path.join(runnerPath, 'node_modules', 'added.js'), 'runner');
 
