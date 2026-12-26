@@ -122,8 +122,8 @@ describe('app command JSON output', () => {
       version: '1.1.0',
     });
     assert.equal(JSON.parse(await fs.readFile(source, 'utf8')).version, '1.1.0');
-    assert.equal(JSON.parse(await fs.readFile(root, 'utf8')).version, '1.1.0');
-    assert.match(result.stderr, /Added FlowCard/);
+    assert.equal(JSON.parse(await fs.readFile(root, 'utf8')).version, '0.1.0');
+    assert.doesNotMatch(result.stderr, /Added FlowCard/);
     assert.match(result.stderr, /Updated changelog/);
     const changes = JSON.parse(
       await fs.readFile(path.join(appPath, '.homeychangelog.json'), 'utf8'),
@@ -145,14 +145,22 @@ describe('app command JSON output', () => {
     assert.deepEqual(after, before);
   });
 
-  for (const root of ['tracked', 'ignored', 'untracked']) {
+  for (const root of ['tracked', 'ignored', 'missing', 'untracked']) {
     it(`commits and tags Compose versions when the generated manifest is ${root}`, async (t) => {
       const appPath = await copyFixtureApp(t, 'node-compose-esm');
-      if (root !== 'tracked') await fs.unlink(path.join(appPath, 'app.json'));
-      if (root === 'ignored')
+      if (root === 'missing') {
+        await fs.unlink(path.join(appPath, 'app.json'));
+      }
+      if (root === 'ignored') {
         await fs.appendFile(path.join(appPath, '.gitignore'), '\n/app.json\n');
+      }
 
       const git = initGit(appPath);
+      if (root === 'untracked') {
+        git('rm', '--cached', 'app.json');
+        git('commit', '-qm', 'Stop tracking generated manifest');
+      }
+
       const result = runApp(t, appPath, [
         'version',
         'patch',
@@ -168,7 +176,6 @@ describe('app command JSON output', () => {
       assert.equal(git('tag', '-l', '--format=%(contents:subject)', 'v1.0.1'), 'New release');
       const committed = git('diff', '--name-only', 'HEAD~1', 'HEAD').split('\n');
       const expected = ['.homeychangelog.json', '.homeycompose/app.json'];
-      if (root === 'tracked') expected.push('app.json');
       assert.deepEqual(committed, expected);
       assert.equal(git('status', '--porcelain'), root === 'untracked' ? '?? app.json' : '');
       await assert.rejects(fs.access(path.join(appPath, 'locales', 'nl.json')), { code: 'ENOENT' });
@@ -251,6 +258,44 @@ describe('app command JSON output', () => {
     });
     assert.match(result.stderr, /successfully uploaded/);
     assert.doesNotMatch(result.stderr, /not-a|fixture-token|private-upload/);
+  });
+
+  it('keeps TypeScript compiler diagnostics on stderr when publishing JSON', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    await fs.unlink(path.join(appPath, 'app.json'));
+    await fs.writeFile(
+      path.join(appPath, 'package.json'),
+      JSON.stringify({
+        devDependencies: { typescript: '*' },
+        scripts: { build: 'node build.cjs' },
+      }),
+    );
+    await fs.writeFile(
+      path.join(appPath, 'build.cjs'),
+      `require('./.homeybuild/app.json');
+console.log("error TS2307: Cannot find module './app.json'");
+process.exitCode = 1;`,
+    );
+    // Keep the configuration lookup local without downloading a compiler.
+    const config = JSON.stringify({ compilerOptions: { outDir: './.homeybuild' } });
+    if (process.platform === 'win32') {
+      await fs.writeFile(path.join(appPath, 'npx.cmd'), `@echo ${config}\r\n`);
+    } else {
+      await fs.writeFile(path.join(appPath, 'npx'), `#!/bin/sh\necho '${config}'\n`, {
+        mode: 0o755,
+      });
+    }
+
+    const result = runApp(t, appPath, ['publish', '--json'], {
+      HOMEY_HEADLESS: '1',
+      NODE_OPTIONS: `--require="${publishFixture}"`,
+      PATH: `${appPath}${path.delimiter}${process.env.PATH}`,
+      npm_config_offline: 'true',
+    });
+
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { error: 'Typescript compilation failed.' });
+    assert.match(result.stderr, /TS2307.*app\.json/);
   });
 
   it('reports an upload failure as a single error with a nonzero exit', async (t) => {

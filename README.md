@@ -22,9 +22,8 @@ Or read the [getting started](https://apps.developer.homey.app/the-basics/gettin
 
 Run `homey app guide` from an app directory or pass `--path <app-directory>`.
 The guide reads the project and explains which files to edit, how to build
-and which validation level to use. It reads the editable manifest even when
-the generated root `app.json` is missing or stale. It leaves project files
-untouched. Outside an app directory it prints general guidance.
+and which validation level to use. It reads the editable manifest and leaves
+project files untouched. Outside an app directory it prints general guidance.
 
 `homey app create` includes an editable `AGENTS.md` by default for JavaScript,
 TypeScript and Python apps. It points coding agents to the installed CLI's guide.
@@ -47,12 +46,29 @@ doesn't write files, compile code, copy dependencies or validate the app.
 It works without an existing build. For example, list the driver IDs with
 `homey app manifest --json | jq -r '.drivers[]?.id'`.
 
-When `.homeycompose/app.json` exists, the CLI reads it to select the runtime.
-`homey app build`, `homey app validate` and `homey app run` generate the root
-`app.json` from Compose sources, even if the previous output is missing or invalid.
-Node.js apps using `--skip-build` still need a previously built app.
+For Compose projects, edit `.homeycompose/app.json`. The CLI writes the assembled
+manifest to `.homeybuild/app.json` during a build. Validation uses temporary output.
+Building and validating can still update runtime locales and driver views.
 
-Without `.homeycompose/app.json`, the root `app.json` remains the source manifest.
+### Migrating an existing app
+
+When `.homeycompose/app.json` exists, the CLI leaves any root `app.json` untouched.
+Before removing an old generated file, check for custom edits and update any
+scripts, tests or GitHub Actions that read it. Use `homey app manifest --json`
+for current metadata, `homey app version … --json` for the updated version and
+`homey app publish --json` for the uploaded build. Use `.homeybuild/app.json`
+only when you want the last built version. Older CLI versions may still require
+or regenerate a root file.
+
+Check TypeScript imports and bundler configuration too. An import of
+`./app.json` can fail with `TS2307` on a clean checkout or bundle stale data
+when the old file is present. For runtime metadata, read the packaged app's
+`app.json` when the app starts. For compile-time metadata, use `homey app manifest --json`
+or have your build script read the assembled `.homeybuild/app.json` that the
+CLI stages before running `npm run build`.
+
+Without `.homeycompose/app.json`, keep the editable root `app.json`. This includes
+legacy apps with a `.homeycompose/` directory but no Compose manifest.
 
 ## Reusing a Node.js build
 
@@ -198,9 +214,9 @@ homey app version patch --changelog "Improve pairing" --json
 ```
 
 With `--commit`, the CLI also creates a Git commit and tag. It commits the editable
-manifest, the generated root manifest if already tracked, and any requested
-changelog update. Version changes apply localized manifest fields without
-rewriting runtime locale files. If you omit the changelog and no English entry
+manifest and any requested changelog update. Version changes check Compose
+inputs without rebuilding the app or rewriting runtime files.
+If you omit the changelog and no English entry
 exists, the CLI uses the version bump message for the tag. A failed tag
 leaves the commit in place and returns an error. Check the commit before
 retrying a version bump. Set `HOMEY_HEADLESS=1` to skip the optional push prompt.
