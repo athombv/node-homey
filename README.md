@@ -41,6 +41,12 @@ or set `HOMEY_USB=1` for your shell session. Use `--no-usb` to override it.
 
 ## App manifests
 
+Use `homey app manifest --json` to inspect the assembled manifest from the current
+project sources, including drivers, Flow cards and translations. This command
+doesn't write files, compile code, copy dependencies or validate the app.
+It works without an existing build. For example, list the driver IDs with
+`homey app manifest --json | jq -r '.drivers[]?.id'`.
+
 When `.homeycompose/app.json` exists, the CLI reads it to select the runtime.
 `homey app build`, `homey app validate` and `homey app run` generate the root
 `app.json` from Compose sources, even if the previous output is missing or invalid.
