@@ -60,6 +60,13 @@ for current metadata, `homey app version … --json` for the updated version and
 only when you want the last built version. Older CLI versions may still require
 or regenerate a root file.
 
+Check TypeScript imports and bundler configuration too. An import of
+`./app.json` can fail with `TS2307` on a clean checkout or bundle stale data
+when the old file is present. For runtime metadata, read the packaged app's
+`app.json` when the app starts. For compile-time metadata, use `homey app manifest --json`
+or have your build script read the assembled `.homeybuild/app.json` that the
+CLI stages before running `npm run build`.
+
 Without `.homeycompose/app.json`, keep the editable root `app.json`. This includes
 legacy apps with a `.homeycompose/` directory but no Compose manifest.
 
