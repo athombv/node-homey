@@ -206,20 +206,26 @@ describe('app publish characterization', () => {
     setHeadless(t, '1');
     mockPublishApi(t);
     t.mock.method(AthomApi, 'getProfile', async () => {
-      await other.prepareBuild({ copyAppProductionDependencies: false });
+      await other.validateProject();
       return { roleIds: [] };
     });
     t.mock.method(AthomApi, 'createDelegationToken', async () => {
-      await other.prepareBuild({ copyAppProductionDependencies: false });
+      await fs.writeFile(path.join(appPath, 'app.js'), 'updated after packing');
+      await other.build();
       return 'delegation-token';
     });
     t.mock.method(app, '_uploadBuildArchive', async ({ archiveStream }) => {
       const archive = await extractArchive(t, archiveStream);
       await fs.access(path.join(archive, 'node_modules', '.gitkeep'));
+      assert.match(await fs.readFile(path.join(archive, 'app.js'), 'utf8'), /class TestApp/);
     });
 
     await app.publish();
-    await assert.rejects(other.prepareBuild({ skipBuild: true }), /homey app build/);
+
+    assert.equal(
+      await fs.readFile(path.join(appPath, '.homeybuild', 'app.js'), 'utf8'),
+      'updated after packing',
+    );
   });
 
   it('uses verified validation for trusted app developers', async (t) => {

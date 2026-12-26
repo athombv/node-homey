@@ -29,6 +29,21 @@ describe('Python lifecycle characterization', () => {
     assert.strictEqual(manifest.runtime, 'python');
   });
 
+  it('validates the current Python app and restores its previous build', async (t) => {
+    const appPath = await copyFixtureApp(t, 'python-basic');
+    const app = new AppPython(appPath);
+    await app.build();
+    await app.version('patch');
+
+    const manifest = await app.validateProject({ copyAppProductionDependencies: true });
+
+    assert.equal(manifest.version, '1.0.1');
+    const built = JSON.parse(
+      await fs.readFile(path.join(appPath, '.homeybuild', 'app.json'), 'utf8'),
+    );
+    assert.equal(built.version, '1.0.0');
+  });
+
   it('regenerates pyproject.toml from the app manifest', async (t) => {
     const appPath = await copyFixtureApp(t, 'python-basic');
     const manifestPath = path.join(appPath, 'app.json');
