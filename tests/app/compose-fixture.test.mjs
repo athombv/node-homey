@@ -42,6 +42,22 @@ describe('Compose fixture characterization', () => {
   });
 
   for (const kind of ['pair', 'repair']) {
+    it(`rejects a version bump if a ${kind} template lacks its HTML`, async (t) => {
+      const appPath = await copyFixtureApp(t, 'node-compose-esm');
+      const template = path.join(appPath, '.homeycompose', 'drivers', kind, 'welcome');
+      const driver = path.join(appPath, 'drivers', 'fixture');
+      await fs.mkdir(template, { recursive: true });
+      await fs.writeFile(
+        path.join(driver, 'driver.compose.json'),
+        JSON.stringify({ [kind]: [{ id: 'start', $template: 'welcome' }] }),
+      );
+
+      await assert.rejects(new App(appPath).version('patch'), /index\.html/);
+
+      assert.equal(App.getComposeManifest({ appPath }).version, '1.0.0');
+      await assert.rejects(fs.access(path.join(driver, kind)), { code: 'ENOENT' });
+    });
+
     it(`resolves ${kind} options but only generates HTML and assets on build`, async (t) => {
       const appPath = await copyFixtureApp(t, 'node-compose-esm');
       const template = path.join(appPath, '.homeycompose', 'drivers', kind, 'welcome');
@@ -107,6 +123,19 @@ describe('Compose fixture characterization', () => {
     assert.deepEqual(await fs.readFile(source), before);
   });
 
+  it('preserves edits made while checking Compose inputs for a version bump', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    const source = path.join(appPath, '.homeycompose', 'app.json');
+    const edited = JSON.stringify({ ...App.getComposeManifest({ appPath }), version: '2.0.0' });
+    t.mock.method(HomeyCompose, 'composeManifest', async () => {
+      await fs.writeFile(source, edited);
+    });
+
+    await assert.rejects(new App(appPath).version('patch'), /manifest changed/);
+
+    assert.equal(await fs.readFile(source, 'utf8'), edited);
+  });
+
   it('uses the localized name or app ID for translation without generated output', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-compose-esm');
     const manifest = App.getComposeManifest({ appPath });
@@ -129,7 +158,7 @@ describe('Compose fixture characterization', () => {
     assert.equal(translated.mock.calls[1].arguments[2], 'Localized fixture');
   });
 
-  it('keeps TypeScript from replacing the assembled manifest with a stale import', async (t) => {
+  it('stages the assembled manifest for TypeScript and restores it after a stale import', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-compose-esm');
     const app = new App(appPath);
     const root = path.join(appPath, 'app.json');
@@ -140,11 +169,14 @@ describe('Compose fixture characterization', () => {
       return true;
     });
     t.mock.method(App, 'transpileToTypescript', async () => {
+      assert.equal(JSON.parse(await fs.readFile(built, 'utf8')).version, '1.0.0');
       await fs.copyFile(root, built);
     });
 
     await app.build();
+    const validated = await app.validateProject();
 
+    assert.equal(validated.version, '1.0.0');
     assert.equal(JSON.parse(await fs.readFile(built, 'utf8')).version, '1.0.0');
     assert.equal(await fs.readFile(root, 'utf8'), stale);
   });

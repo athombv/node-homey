@@ -260,6 +260,44 @@ describe('app command JSON output', () => {
     assert.doesNotMatch(result.stderr, /not-a|fixture-token|private-upload/);
   });
 
+  it('keeps TypeScript compiler diagnostics on stderr when publishing JSON', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    await fs.unlink(path.join(appPath, 'app.json'));
+    await fs.writeFile(
+      path.join(appPath, 'package.json'),
+      JSON.stringify({
+        devDependencies: { typescript: '*' },
+        scripts: { build: 'node build.cjs' },
+      }),
+    );
+    await fs.writeFile(
+      path.join(appPath, 'build.cjs'),
+      `require('./.homeybuild/app.json');
+console.log("error TS2307: Cannot find module './app.json'");
+process.exitCode = 1;`,
+    );
+    // Keep the configuration lookup local without downloading a compiler.
+    const config = JSON.stringify({ compilerOptions: { outDir: './.homeybuild' } });
+    if (process.platform === 'win32') {
+      await fs.writeFile(path.join(appPath, 'npx.cmd'), `@echo ${config}\r\n`);
+    } else {
+      await fs.writeFile(path.join(appPath, 'npx'), `#!/bin/sh\necho '${config}'\n`, {
+        mode: 0o755,
+      });
+    }
+
+    const result = runApp(t, appPath, ['publish', '--json'], {
+      HOMEY_HEADLESS: '1',
+      NODE_OPTIONS: `--require="${publishFixture}"`,
+      PATH: `${appPath}${path.delimiter}${process.env.PATH}`,
+      npm_config_offline: 'true',
+    });
+
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { error: 'Typescript compilation failed.' });
+    assert.match(result.stderr, /TS2307.*app\.json/);
+  });
+
   it('reports an upload failure as a single error with a nonzero exit', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
     const result = runApp(t, appPath, ['publish', '--json'], {

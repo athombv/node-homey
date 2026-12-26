@@ -9,6 +9,19 @@ import AppPython from '../../lib/AppPython.js';
 import { copyFixtureApp, createManifestApp } from './helpers.mjs';
 
 describe('app manifest characterization', () => {
+  it('restores the original bytes of a versioned manifest with a UTF-8 BOM', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+    const file = path.join(appPath, 'app.json');
+    const original = Buffer.from(`\uFEFF${JSON.stringify(App.getManifest({ appPath }))}\n`);
+    await fs.writeFile(file, original);
+
+    const { undo } = await new App(appPath).version('patch');
+    assert.equal(App.getManifest({ appPath }).version, '1.0.1');
+
+    await undo();
+    assert.deepEqual(await fs.readFile(file), original);
+  });
+
   it('loads the required manifest fields', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
     const manifest = App.getManifest({ appPath });
