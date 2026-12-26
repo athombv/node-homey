@@ -6,7 +6,10 @@ import { describe, it } from 'node:test';
 import { AthomAppsAPI } from 'homey-api';
 import inquirer from 'inquirer';
 
+import { handler as publishHandler } from '../../bin/cmds/app/publish.mjs';
 import App from '../../lib/App.js';
+import AppFactory from '../../lib/AppFactory.js';
+import Log from '../../lib/Log.js';
 import AthomApi from '../../services/AthomApi.js';
 import { copyFixtureApp, extractArchive } from './helpers.mjs';
 
@@ -53,6 +56,89 @@ function mockPublishApi(t, options = {}) {
 }
 
 describe('app publish characterization', () => {
+  it('skips the push question in headless mode even with a terminal and origin', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+    const app = new App(appPath);
+    setHeadless(t, '1');
+    t.mock.getter(process, 'stdin', () => {
+      return { isTTY: true };
+    });
+    t.mock.method(app._git, 'commitFiles', async () => {});
+    t.mock.method(app._git, 'createTag', async () => {});
+    t.mock.method(app._git, 'hasRemoteOrigin', async () => {
+      return true;
+    });
+    const prompt = t.mock.method(Log, 'prompt', async () => {
+      return { push: false };
+    });
+
+    await fs.mkdir(path.join(appPath, '.git'));
+    const update = await app.version('patch');
+    await app.commit(update, { updatedChangelog: false });
+
+    assert.equal(prompt.mock.callCount(), 0);
+  });
+
+  for (const failure of ['commitFiles', 'createTag', 'push']) {
+    it(`preserves the uploaded build in JSON if optional Git ${failure} fails`, async (t) => {
+      const appPath = await copyFixtureApp(t, 'node-basic');
+      const app = new App(appPath);
+      await fs.mkdir(path.join(appPath, '.git'));
+      setHeadless(t, undefined);
+      mockPublishApi(t);
+      t.mock.method(AppFactory, 'getAppInstance', () => {
+        return app;
+      });
+      t.mock.getter(process, 'stdin', () => {
+        return { isTTY: true };
+      });
+      t.mock.method(Log, 'prompt', async () => {
+        return {
+          hasReadGuidelines: true,
+          value: true,
+          version: 'patch',
+          text: 'Patch release',
+          confirm: true,
+          push: true,
+        };
+      });
+      t.mock.method(app._git, 'hasUncommittedChanges', async () => {
+        return false;
+      });
+      t.mock.method(app._git, 'hasRemoteOrigin', async () => {
+        return true;
+      });
+      for (const method of ['commitFiles', 'createTag', 'pushTag', 'push']) {
+        t.mock.method(app._git, method, async () => {
+          if (method === failure) throw new Error(`${method} failed`);
+        });
+      }
+      const upload = t.mock.method(app, '_uploadBuildArchive', async ({ archiveStream }) => {
+        await extractArchive(t, archiveStream);
+      });
+      const stdout = t.mock.method(console, 'log', () => {});
+      const stderr = t.mock.method(console, 'error', () => {});
+
+      await publishHandler({ path: appPath, json: true });
+
+      assert.equal(upload.mock.callCount(), 1);
+      assert.equal(stdout.mock.callCount(), 1);
+      assert.deepEqual(JSON.parse(stdout.mock.calls[0].arguments[0]), {
+        id: 'com.test.node-basic',
+        version: '1.0.1',
+        buildId: 'build-1',
+        url: 'https://tools.developer.homey.app/apps/app/com.test.node-basic/build/build-1',
+      });
+      const diagnostics = stderr.mock.calls.map((call) => {
+        return call.arguments.join(' ');
+      });
+      assert.match(
+        diagnostics.join('\n'),
+        new RegExp(`optional Git step failed.*${failure} failed`),
+      );
+    });
+  }
+
   it('generates a publish workflow that prefers the developer token and accepts the legacy secret', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
 

@@ -14,7 +14,7 @@ describe('Compose fixture characterization', () => {
     const app = new App(appPath);
     await fs.unlink(path.join(appPath, 'app.json'));
 
-    const undo = await app.version('patch');
+    const { undo } = await app.version('patch');
     assert.strictEqual(App.getComposeManifest({ appPath }).version, '1.0.1');
     assert.strictEqual(App.getManifest({ appPath }).version, '1.0.1');
 
@@ -82,6 +82,30 @@ describe('Compose fixture characterization', () => {
     });
     assert.strictEqual(manifest.flow.actions[0].id, 'set_fixture');
     assert.strictEqual(manifest.flow.actions[0].title.nl, 'Stel de fixture in');
+  });
+
+  it('writes runtime locales only when a build changes their contents', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    const en = path.join(appPath, 'locales', 'en.json');
+    const nl = path.join(appPath, 'locales', 'nl.json');
+    const before = await fs.readFile(en, 'utf8');
+    await fs.writeFile(
+      path.join(appPath, '.homeycompose', 'locales', 'en.json'),
+      JSON.stringify({ $app: { name: 'Localized fixture' }, pairing: 'Welcome' }),
+    );
+
+    await new App(appPath).version('patch');
+    assert.equal(App.getManifest({ appPath }).name.en, 'Localized fixture');
+    assert.equal(await fs.readFile(en, 'utf8'), before);
+
+    await HomeyCompose.buildIfUsed(App, appPath);
+    assert.deepEqual(JSON.parse(await fs.readFile(en, 'utf8')), { pairing: 'Welcome' });
+    await assert.rejects(fs.access(nl), { code: 'ENOENT' });
+
+    const formatted = '{"pairing":"Welcome"}\n';
+    await fs.writeFile(en, formatted);
+    await HomeyCompose.buildIfUsed(App, appPath);
+    assert.equal(await fs.readFile(en, 'utf8'), formatted);
   });
 
   it('does not change a non-Compose app', async (t) => {
