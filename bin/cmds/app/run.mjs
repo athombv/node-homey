@@ -20,7 +20,7 @@ export const builder = (yargs) => {
       alias: 's',
       type: 'boolean',
       default: false,
-      desc: 'Skip the automatic build step.',
+      desc: 'Reuse a complete Node.js build from .homeybuild/ and validate it again. Python apps always rebuild.',
     })
     .option('link-modules', {
       alias: 'l',
