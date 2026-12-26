@@ -132,8 +132,7 @@ export const handler = async (yargs) => {
 
     // Structural rules are the validator's job: an app that fails publish
     // validation can never reach the store review, so don't spend tokens on it.
-    await validateForPublish(appPath, { quiet: yargs.json });
-    const manifest = JSON.parse(fs.readFileSync(path.join(appPath, 'app.json'), 'utf-8'));
+    const manifest = await validateForPublish(appPath, { quiet: yargs.json });
 
     if (!yargs.json) {
       Log.info(`→ Reviewing ${manifest.id}@${manifest.version} (${yargs.type})`);
@@ -271,7 +270,7 @@ async function validateForPublish(appPath, { quiet }) {
   if (quiet) console.log = console.error;
   try {
     const app = AppFactory.getAppInstance(appPath);
-    await app.prepareBuild({
+    return await app.validateProject({
       copyAppProductionDependencies: app instanceof AppPython,
       level: 'publish',
     });

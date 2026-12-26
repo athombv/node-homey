@@ -25,7 +25,7 @@ export const builder = (yargs) => {
 export const handler = async (yargs) => {
   try {
     const app = AppFactory.getAppInstance(yargs.path);
-    await app.prepareBuild({
+    await app.validateProject({
       copyAppProductionDependencies: app instanceof AppPython,
       dockerSocketPath: yargs.dockerSocketPath,
       findLinks: yargs.findLinks,

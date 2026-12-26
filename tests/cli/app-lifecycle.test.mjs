@@ -75,8 +75,7 @@ describe('CLI app lifecycle fixtures', () => {
     assert.strictEqual(manifest.esm, true);
     assert.strictEqual(manifest.drivers[0].id, 'fixture');
     assert.strictEqual(manifest.flow.actions[0].id, 'set_fixture');
-    const packaged = await fs.readFile(path.join(appPath, '.homeybuild', 'app.json'), 'utf8');
-    assert.deepStrictEqual(JSON.parse(packaged), manifest);
+    await assert.rejects(fs.access(path.join(appPath, '.homeybuild')), { code: 'ENOENT' });
   });
 
   it('builds over malformed output when Compose supplies the app name through locales', async (t) => {
