@@ -8,6 +8,27 @@ import { copyFixtureApp } from './helpers.mjs';
 import { createFakeHomey } from './fakes.mjs';
 
 describe('Python lifecycle characterization', () => {
+  it('edits Python dependencies in the Compose source and builds without root output', async (t) => {
+    const appPath = await copyFixtureApp(t, 'python-basic');
+    const rootPath = path.join(appPath, 'app.json');
+    const sourcePath = path.join(appPath, '.homeycompose', 'app.json');
+    await fs.mkdir(path.dirname(sourcePath));
+    await fs.rename(rootPath, sourcePath);
+
+    const app = new AppPython(appPath);
+    t.mock.method(app, 'installDependencies', async () => {});
+    await app.addDependencies({ dependencies: ['requests==2.32.0'] });
+    const source = JSON.parse(await fs.readFile(sourcePath, 'utf8'));
+    assert.deepStrictEqual(source.pythonPackages, ['requests==2.32.0']);
+
+    await app.removeDependencies({ dependencies: ['requests'] });
+    await assert.rejects(fs.access(rootPath), { code: 'ENOENT' });
+    await app.build();
+    const manifest = JSON.parse(await fs.readFile(rootPath, 'utf8'));
+    assert.deepStrictEqual(manifest.pythonPackages, []);
+    assert.strictEqual(manifest.runtime, 'python');
+  });
+
   it('regenerates pyproject.toml from the app manifest', async (t) => {
     const appPath = await copyFixtureApp(t, 'python-basic');
     const manifestPath = path.join(appPath, 'app.json');

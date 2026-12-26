@@ -1,17 +1,39 @@
 import assert from 'node:assert';
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import { HomeyAPIV2 } from 'homey-api';
 
 import App from '../../lib/App.js';
+import AppFactory from '../../lib/AppFactory.js';
 import AppPython from '../../lib/AppPython.js';
 import Log from '../../lib/Log.js';
 import AthomApi from '../../services/AthomApi.js';
-import { copyFixtureApp } from './helpers.mjs';
+import { copyFixtureApp, extractArchive } from './helpers.mjs';
 import { createFakeHomey } from './fakes.mjs';
 
 describe('app run characterization', () => {
+  it('sends an assembled manifest to the remote runner from Compose sources alone', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    await fs.unlink(path.join(appPath, 'app.json'));
+    const app = AppFactory.getAppInstance(appPath);
+    const { calls, homey } = createFakeHomey();
+
+    t.mock.method(AthomApi, 'getActiveHomey', async () => {
+      return homey;
+    });
+    t.mock.method(App, 'monitorCtrlC', () => {});
+
+    await app.run({ remote: true });
+
+    const archivePath = await extractArchive(t, calls.runApp[0].app);
+    const manifest = App.getManifest({ appPath: archivePath });
+    assert.strictEqual(manifest.drivers[0].id, 'fixture');
+    assert.strictEqual(manifest.flow.actions[0].id, 'set_fixture');
+  });
+
   it('routes a local Homey to the Docker runner with all options', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
     const app = new App(appPath);
@@ -124,6 +146,17 @@ describe('app run characterization', () => {
 });
 
 describe('app install characterization', () => {
+  it('requires an existing root manifest when skipping the Node.js build', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    const app = AppFactory.getAppInstance(appPath);
+    const { calls, homey } = createFakeHomey();
+    await app.preprocess({ copyAppProductionDependencies: false });
+    await fs.unlink(path.join(appPath, 'app.json'));
+
+    await assert.rejects(app.install({ homey, skipBuild: true }), /app\.json/);
+    assert.strictEqual(calls.runApp.length, 0);
+  });
+
   it('preprocesses, validates, packs, and forwards install options', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
     const app = new App(appPath);

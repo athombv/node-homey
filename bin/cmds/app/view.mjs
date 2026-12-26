@@ -5,7 +5,7 @@ import App from '../../../lib/App.js';
 export const desc = 'View your app in the Homey App Store';
 export const handler = async (yargs) => {
   try {
-    const manifest = App.getManifest({ appPath: yargs.path });
+    const { manifest } = App.getSourceManifest({ appPath: yargs.path });
     const url = `https://homey.app/a/${manifest.id}`;
     Log.success(`Opening URL: ${url}`);
     open(url);

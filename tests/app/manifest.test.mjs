@@ -31,6 +31,47 @@ describe('app manifest characterization', () => {
     assert.ok(AppFactory.getAppInstance(appPath) instanceof AppPython);
   });
 
+  it('selects Python from Compose without creating or changing root output', async (t) => {
+    const appPath = await copyFixtureApp(t, 'python-basic');
+    const rootPath = path.join(appPath, 'app.json');
+    const composePath = path.join(appPath, '.homeycompose');
+    await fs.mkdir(composePath);
+    await fs.rename(rootPath, path.join(composePath, 'app.json'));
+
+    assert.ok(AppFactory.getAppInstance(appPath) instanceof AppPython);
+    await assert.rejects(fs.access(rootPath), { code: 'ENOENT' });
+
+    const stale = JSON.stringify({ ...App.getComposeManifest({ appPath }), runtime: 'nodejs' });
+    await fs.writeFile(rootPath, stale);
+    assert.ok(AppFactory.getAppInstance(appPath) instanceof AppPython);
+    assert.strictEqual(await fs.readFile(rootPath, 'utf8'), stale);
+  });
+
+  it('uses the root manifest for a legacy Compose directory without app.json', async (t) => {
+    const appPath = await copyFixtureApp(t, 'python-basic');
+    await fs.mkdir(path.join(appPath, '.homeycompose'));
+
+    assert.ok(AppFactory.getAppInstance(appPath) instanceof AppPython);
+  });
+
+  it('reports an invalid Compose source even when the generated manifest is valid', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    const sourcePath = path.join(appPath, '.homeycompose', 'app.json');
+    const manifest = App.getComposeManifest({ appPath });
+
+    for (const source of ['{', '{}']) {
+      await fs.writeFile(sourcePath, source);
+      assert.throws(() => {
+        return AppFactory.getAppInstance(appPath);
+      }, /\.homeycompose/);
+    }
+
+    await fs.writeFile(sourcePath, JSON.stringify({ ...manifest, runtime: 'ruby' }));
+    assert.throws(() => {
+      return AppFactory.getAppInstance(appPath);
+    }, /runtime.*must be one of/);
+  });
+
   it('rejects an unsupported runtime', async (t) => {
     const appPath = await createManifestApp(t, { runtime: 'ruby' });
 
