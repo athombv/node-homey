@@ -56,20 +56,24 @@ describe('runner container characterization', () => {
       return '172.17.0.1';
     });
 
-    await app.startRunnerContainer(
-      'session-1',
-      { id: 'com.test.node-basic', version: '1.0.0', runtime: 'nodejs' },
-      { API_KEY: 'fixture' },
-      31000,
-      9229,
-      'fixture-network',
+    const runnerPath = path.join(appPath, '.runner');
+    await fs.mkdir(runnerPath);
+
+    await app.startRunnerContainer({
+      sessionId: 'session-1',
+      manifest: { id: 'com.test.node-basic', version: '1.0.0', runtime: 'nodejs' },
+      runnerPath,
+      env: { API_KEY: 'fixture' },
+      serverPort: 31000,
+      inspectPort: 9229,
+      network: 'fixture-network',
       homey,
-      '/tmp/homey-fixture',
-      '/tmp/homey-userdata',
-      linkedModulePath,
+      tmpDir: '/tmp/homey-fixture',
+      userdataDir: '/tmp/homey-userdata',
+      linkModules: linkedModulePath,
       docker,
-      DockerHelper.createPortConfiguration([6113, '5683/udp']),
-    );
+      dockerPortConfiguration: DockerHelper.createPortConfiguration([6113, '5683/udp']),
+    });
 
     assert.strictEqual(calls.run.length, 1);
     const run = calls.run[0];
@@ -88,7 +92,12 @@ describe('runner container characterization', () => {
     assert.deepStrictEqual(run.options.HostConfig.PortBindings['9229/tcp'], [{ HostPort: '9229' }]);
     assert.deepStrictEqual(run.options.HostConfig.PortBindings['6113/tcp'], [{ HostPort: '6113' }]);
     assert.deepStrictEqual(run.options.HostConfig.PortBindings['5683/udp'], [{ HostPort: '5683' }]);
-    assert.ok(run.options.HostConfig.Binds.includes(`${app._homeyBuildPath}:/app:ro,z`));
+    assert.ok(run.options.HostConfig.Binds.includes(`${runnerPath}:/app:ro,z`));
+    assert.ok(
+      run.options.HostConfig.Binds.includes(
+        `${path.join(runnerPath, 'node_modules')}:/app/node_modules/:rw,z`,
+      ),
+    );
     assert.ok(run.options.HostConfig.Binds.includes('/tmp/homey-fixture:/tmp:rw,z'));
     assert.ok(run.options.HostConfig.Binds.includes('/tmp/homey-userdata:/userdata:rw,z'));
     assert.ok(
@@ -96,6 +105,39 @@ describe('runner container characterization', () => {
         `${linkedModulePath}:/app/node_modules/@fixture/linked-module`,
       ),
     );
+    await fs.access(path.join(runnerPath, 'node_modules', '@fixture', 'linked-module'));
+  });
+
+  it('validates linked module names and mount directories before creating targets', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+    const app = new App(appPath);
+    const { calls, docker } = createFakeDocker();
+    const { homey } = createFakeHomey();
+    const runnerPath = path.join(appPath, '.runner');
+    const modules = path.join(runnerPath, 'node_modules');
+    const valid = path.join(appPath, 'valid');
+    const invalid = path.join(appPath, 'invalid');
+    await fs.mkdir(modules, { recursive: true });
+    await fs.mkdir(valid);
+    await fs.mkdir(invalid);
+    await fs.writeFile(path.join(valid, 'package.json'), '{"name":"@fixture/valid"}');
+    await fs.writeFile(path.join(invalid, 'package.json'), '{"name":"../invalid"}');
+    setEnvironment(t, { HOMEY_APP_RUNNER_ID: 'fixture/node-runner:1' });
+    t.mock.method(DockerHelper, 'determineHost', async () => {
+      return '172.17.0.1';
+    });
+    const options = { runnerPath, linkModules: `${valid},${invalid}`, homey, docker };
+
+    await assert.rejects(app.startRunnerContainer(options), /Invalid linked module name/);
+    assert.deepStrictEqual(await fs.readdir(modules), []);
+
+    await fs.writeFile(path.join(invalid, 'package.json'), '{"name":"@linked/dep"}');
+    await fs.symlink(invalid, path.join(modules, '@linked'), 'junction');
+
+    await assert.rejects(app.startRunnerContainer(options), /Expected a directory/);
+    assert.deepStrictEqual(await fs.readdir(modules), ['@linked']);
+    assert.deepStrictEqual(await fs.readdir(invalid), ['package.json']);
+    assert.strictEqual(calls.run.length, 0);
   });
 
   it('builds Python-specific runner mounts, labels, and user mapping', async (t) => {
@@ -114,20 +156,20 @@ describe('runner container characterization', () => {
       return '172.17.0.1';
     });
 
-    await app.startRunnerContainer(
-      'session-python',
-      { id: 'com.test.python-basic', version: '1.0.0', runtime: 'python' },
-      {},
-      32000,
-      undefined,
-      'bridge',
+    const runnerPath = path.join(appPath, '.runner');
+    await app.startRunnerContainer({
+      sessionId: 'session-python',
+      manifest: { id: 'com.test.python-basic', version: '1.0.0', runtime: 'python' },
+      runnerPath,
+      env: {},
+      serverPort: 32000,
+      network: 'bridge',
       homey,
-      '/tmp/python-fixture',
-      '/tmp/python-userdata',
-      '',
+      tmpDir: '/tmp/python-fixture',
+      userdataDir: '/tmp/python-userdata',
       docker,
-      DockerHelper.createPortConfiguration([6113, '5683/udp']),
-    );
+      dockerPortConfiguration: DockerHelper.createPortConfiguration([6113, '5683/udp']),
+    });
 
     const run = calls.run[0];
     assert.strictEqual(run.image, 'fixture/python-runner:1');
@@ -142,7 +184,9 @@ describe('runner container characterization', () => {
       '6113/tcp': [{ HostPort: '6113' }],
       '5683/udp': [{ HostPort: '5683' }],
     });
-    assert.ok(run.options.HostConfig.Binds.includes(`${app._homeyBuildPath}:/app`));
+    assert.ok(run.options.HostConfig.Binds.includes(`${runnerPath}:/app`));
+    await fs.access(path.join(runnerPath, '.venv'));
+    await assert.rejects(fs.access(app._homeyBuildPath), { code: 'ENOENT' });
     assert.ok(run.options.HostConfig.Binds.includes('/tmp/python-userdata:/userdata:rw,z'));
 
     if (process.getuid !== undefined) {
@@ -165,22 +209,24 @@ describe('runner container characterization', () => {
     t.mock.method(DockerHelper, 'determineHost', async () => {
       return '172.17.0.1';
     });
+    const runnerPath = path.join(appPath, '.runner');
+    await fs.mkdir(runnerPath);
 
     await assert.rejects(
       () => {
-        return app.startRunnerContainer(
-          'session-1',
-          { id: 'com.test.node-basic', version: '1.0.0', runtime: 'nodejs' },
-          {},
-          31000,
-          9229,
-          'bridge',
+        return app.startRunnerContainer({
+          sessionId: 'session-1',
+          manifest: { id: 'com.test.node-basic', version: '1.0.0', runtime: 'nodejs' },
+          runnerPath,
+          env: {},
+          serverPort: 31000,
+          inspectPort: 9229,
+          network: 'bridge',
           homey,
-          '/tmp/homey-fixture',
-          '/tmp/homey-userdata',
-          '',
+          tmpDir: '/tmp/homey-fixture',
+          userdataDir: '/tmp/homey-userdata',
           docker,
-        );
+        });
       },
       (actualError) => {
         return actualError === error;

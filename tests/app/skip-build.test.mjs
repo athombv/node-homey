@@ -10,6 +10,7 @@ import { describe, it } from 'node:test';
 import App from '../../lib/App.js';
 import AppFactory from '../../lib/AppFactory.js';
 import DockerHelper from '../../lib/DockerHelper.js';
+import { withTemporaryBuild } from '../../lib/app/temporaryBuild.js';
 import { createFakeHomey } from './fakes.mjs';
 import { copyFixtureApp, createManifestApp, extractArchive, listTree } from './helpers.mjs';
 
@@ -41,17 +42,44 @@ describe('reusing a Node.js build', () => {
     );
   });
 
-  it('sends Docker the same manifest it validated', async (t) => {
+  it('isolates the validated Docker build while another command replaces it', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
     const app = new App(appPath);
+    const dependency = path.join('node_modules', 'example.js');
+    await fs.writeFile(path.join(appPath, dependency), 'original');
     await app.build();
     await app.version('patch');
+
+    const other = new App(appPath);
+    const copy = DockerHelper.copyRunnerBuild;
+    let runnerPath;
+    t.mock.method(DockerHelper, 'copyRunnerBuild', async (source, destination) => {
+      await assert.rejects(other.build(), /Another command is using/);
+      await copy(source, destination);
+      runnerPath = destination;
+    });
 
     const stop = new Error('stop before starting the runner');
     const { homey } = createFakeHomey({
       devkit: {
         async installApp({ manifest }) {
           assert.equal(manifest.version, '1.0.0');
+
+          await fs.writeFile(path.join(runnerPath, dependency), 'runner change');
+          assert.equal(
+            await fs.readFile(path.join(app._homeyBuildPath, dependency), 'utf8'),
+            'original',
+          );
+
+          await other.build();
+
+          assert.equal(App.getManifest({ appPath: app._homeyBuildPath }).version, '1.0.1');
+          assert.deepEqual(App.getManifest({ appPath: runnerPath }), manifest);
+          assert.equal(
+            await fs.readFile(path.join(runnerPath, dependency), 'utf8'),
+            'runner change',
+          );
+          await assert.rejects(fs.access(path.join(runnerPath, 'env.json')), { code: 'ENOENT' });
           throw stop;
         },
       },
@@ -61,6 +89,62 @@ describe('reusing a Node.js build', () => {
     });
 
     await assert.rejects(app.runDocker({ homey, skipBuild: true }), stop);
+
+    await assert.rejects(fs.access(path.dirname(runnerPath)), { code: 'ENOENT' });
+  });
+
+  it('keeps sessions out of later builds when the temp directory is in the app', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+    const app = new App(appPath);
+    await app.build();
+
+    for (const relativePath of ['tmp', '.homeybuild', '.homeybuild/tmp']) {
+      const tmp = path.join(appPath, relativePath);
+      await fs.mkdir(tmp, { recursive: true });
+      const tempDirectory = t.mock.method(os, 'tmpdir', () => {
+        return tmp;
+      });
+
+      await withTemporaryBuild(appPath, async (runnerPath) => {
+        await app.buildForLocalRunner({ skipBuild: true }, runnerPath);
+        await app.build();
+
+        await fs.access(path.join(runnerPath, 'app.json'));
+        const files = await listTree(app._homeyBuildPath);
+        assert.deepStrictEqual(
+          files.filter((file) => {
+            return file.endsWith('app.json');
+          }),
+          ['app.json'],
+        );
+        assert.ok(!runnerPath.startsWith(appPath + path.sep));
+      });
+      tempDirectory.mock.restore();
+    }
+  });
+
+  it('copies the contents of relative and absolute build links into independent sessions', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+    const app = new App(appPath);
+    const output = path.join(appPath, '.prebuilt');
+    await app.build();
+    await fs.rename(app._homeyBuildPath, output);
+
+    for (const target of ['.prebuilt', output]) {
+      await fs.symlink(target, app._homeyBuildPath, 'dir');
+
+      await withTemporaryBuild(appPath, async (runnerPath) => {
+        const manifest = await app.buildForLocalRunner({ skipBuild: true }, runnerPath);
+        await fs.writeFile(path.join(runnerPath, 'node_modules', 'added.js'), 'runner');
+
+        assert.equal(manifest.version, '1.0.0');
+        await assert.rejects(fs.access(path.join(output, 'node_modules', 'added.js')), {
+          code: 'ENOENT',
+        });
+      });
+
+      await fs.unlink(app._homeyBuildPath);
+    }
   });
 
   it('reuses a full build for a remote run and revalidates the files before upload', async (t) => {
@@ -334,7 +418,7 @@ echo '{"compilerOptions":{"outDir":"./.homeybuild"}}'
     assert.equal(marker, '');
 
     await fs.writeFile(path.join(buildPath, '.DS_Store'), '');
-    await app.buildForLocalRunner({ skipBuild: true });
+    await app.buildForLocalRunner({ skipBuild: true }, path.join(appPath, '.runner'));
   });
 
   it('checks the editable Compose ID even when the root still matches the build', async (t) => {
@@ -368,7 +452,7 @@ echo '{"compilerOptions":{"outDir":"./.homeybuild"}}'
     await assert.rejects(app.preprocess({ copyAppProductionDependencies: false }), /broken\.json/);
 
     const next = AppFactory.getAppInstance(appPath);
-    await next.buildForLocalRunner({ skipBuild: true });
+    await next.buildForLocalRunner({ skipBuild: true }, path.join(appPath, '.runner'));
   });
 
   it('does not mark a build complete when ESM package preparation fails', async (t) => {
