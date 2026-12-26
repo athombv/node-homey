@@ -164,6 +164,7 @@ describe('Compose fixture characterization', () => {
     const root = path.join(appPath, 'app.json');
     const built = path.join(appPath, '.homeybuild', 'app.json');
     const stale = JSON.stringify({ version: '0.1.0' });
+    const warning = t.mock.method(Log, 'warning', () => {});
     await fs.writeFile(root, stale);
     t.mock.method(App, 'usesTypeScript', () => {
       return true;
@@ -179,7 +180,37 @@ describe('Compose fixture characterization', () => {
     assert.equal(validated.version, '1.0.0');
     assert.equal(JSON.parse(await fs.readFile(built, 'utf8')).version, '1.0.0');
     assert.equal(await fs.readFile(root, 'utf8'), stale);
+    assert.match(warning.mock.calls[0].arguments[0], /build.*app\.json.*Compose/);
   });
+
+  for (const link of ['link', 'symlink']) {
+    it(`replaces a TypeScript output ${link} without writing through it`, async (t) => {
+      if (link === 'symlink' && process.platform === 'win32') {
+        return t.skip('Creating symbolic links can require elevation on Windows');
+      }
+
+      const appPath = await copyFixtureApp(t, 'node-compose-esm');
+      const app = new App(appPath);
+      const source = path.join(appPath, '.homeycompose', 'app.json');
+      const original = await fs.readFile(source);
+      const built = path.join(appPath, '.homeybuild', 'app.json');
+      t.mock.method(App, 'usesTypeScript', () => {
+        return true;
+      });
+      t.mock.method(App, 'transpileToTypescript', async () => {
+        await fs.unlink(built);
+        await fs[link](source, built);
+      });
+
+      await app.build();
+      const validated = await app.validateProject();
+
+      assert.deepEqual(await fs.readFile(source), original);
+      assert.ok((await fs.lstat(built)).isFile());
+      assert.equal((await fs.stat(built)).nlink, 1);
+      assert.deepEqual(JSON.parse(await fs.readFile(built, 'utf8')), validated);
+    });
+  }
 
   it('generates the same manifest repeatedly from Compose sources', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-compose-esm');

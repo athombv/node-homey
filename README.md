@@ -65,7 +65,9 @@ Check TypeScript imports and bundler configuration too. An import of
 when the old file is present. For runtime metadata, read the packaged app's
 `app.json` when the app starts. For compile-time metadata, use `homey app manifest --json`
 or have your build script read the assembled `.homeybuild/app.json` that the
-CLI stages before running `npm run build`.
+CLI stages before running `npm run build`. Treat that file as read-only. If your
+build script changes it, the CLI warns and restores the assembled manifest.
+Make changes in the Compose sources before starting the build.
 
 Without `.homeycompose/app.json`, keep the editable root `app.json`. This includes
 legacy apps with a `.homeycompose/` directory but no Compose manifest.
@@ -167,6 +169,9 @@ with code 130. The provider may still process a request it already received.
 Place app-specific guidance in `.homeyreview.md` at the root of your app. All authentication
 modes apply the same ignore rules, file size limits and redaction as for source files.
 The reviewer includes nonblank guidance once and keeps App Store rules in effect.
+
+For apps with a `.homeycompose/` directory, the reviewer uses the validated manifest
+as `app.json`. Other apps submit the original file. Both follow the same ignore rules.
 
 The reviewer also applies `.gitignore` and `.homeyignore` to app images. Use `--verbose`
 or a dry run to see which app images were selected. Required assets still need to pass

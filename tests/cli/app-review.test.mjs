@@ -407,6 +407,24 @@ describe('homey app review', () => {
     );
   }
 
+  it('reviews the original app.json bytes for apps without Compose', async (t) => {
+    const { run, transcript, appPath } = await setupCodexReview(t);
+    const root = path.join(appPath, 'app.json');
+    const compact = JSON.stringify(JSON.parse(await readFile(root, 'utf8')));
+    await writeFile(root, compact);
+
+    const result = run(['--auth', 'codex', '--json']);
+
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const capture = await readFile(transcript, 'utf8');
+    const turn = JSON.parse(capture.trim().split('\n').at(-1));
+    assert.ok(
+      turn.params.input.some((block) => {
+        return block.text?.includes(compact);
+      }),
+    );
+  });
+
   it('omits ignored images from the Codex request and previews only selected image paths', async (t) => {
     const { run, transcript, appPath } = await setupCodexReview(t);
     await appendFile(path.join(appPath, '.gitignore'), '\n/assets/images/large.png\n');
