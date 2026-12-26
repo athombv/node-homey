@@ -16,7 +16,7 @@ describe('DockerHelper characterization', () => {
     let directory;
 
     await assert.rejects(
-      DockerHelper.withRunnerDirectory(async (runnerPath) => {
+      DockerHelper.withRunnerDirectory(process.cwd(), async (runnerPath) => {
         directory = path.dirname(runnerPath);
         await DockerHelper.copyRunnerBuild(path.join(directory, 'missing'), runnerPath);
       }),
@@ -31,7 +31,7 @@ describe('DockerHelper characterization', () => {
       const fs = require('node:fs');
       const path = require('node:path');
       const DockerHelper = require('./lib/DockerHelper');
-      DockerHelper.withRunnerDirectory(async (runnerPath) => {
+      DockerHelper.withRunnerDirectory(process.cwd(), async (runnerPath) => {
         fs.mkdirSync(runnerPath);
         fs.writeSync(1, path.dirname(runnerPath));
         process.exit(0);

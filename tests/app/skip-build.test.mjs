@@ -92,6 +92,60 @@ describe('reusing a Node.js build', () => {
     await assert.rejects(fs.access(path.dirname(runnerPath)), { code: 'ENOENT' });
   });
 
+  it('keeps sessions out of later builds when the temp directory is in the app', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+    const app = new App(appPath);
+    await app.build();
+
+    for (const relativePath of ['tmp', '.homeybuild', '.homeybuild/tmp']) {
+      const tmp = path.join(appPath, relativePath);
+      await fs.mkdir(tmp, { recursive: true });
+      const tempDirectory = t.mock.method(os, 'tmpdir', () => {
+        return tmp;
+      });
+
+      await DockerHelper.withRunnerDirectory(appPath, async (runnerPath) => {
+        await app.buildForLocalRunner({ skipBuild: true }, runnerPath);
+        await app.build();
+
+        await fs.access(path.join(runnerPath, 'app.json'));
+        const files = await listTree(app._homeyBuildPath);
+        assert.deepStrictEqual(
+          files.filter((file) => {
+            return file.endsWith('app.json');
+          }),
+          ['app.json'],
+        );
+        assert.ok(!runnerPath.startsWith(appPath + path.sep));
+      });
+      tempDirectory.mock.restore();
+    }
+  });
+
+  it('copies the contents of relative and absolute build links into independent sessions', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+    const app = new App(appPath);
+    const output = path.join(appPath, '.prebuilt');
+    await app.build();
+    await fs.rename(app._homeyBuildPath, output);
+
+    for (const target of ['.prebuilt', output]) {
+      await fs.symlink(target, app._homeyBuildPath, 'dir');
+
+      await DockerHelper.withRunnerDirectory(appPath, async (runnerPath) => {
+        const manifest = await app.buildForLocalRunner({ skipBuild: true }, runnerPath);
+        await fs.writeFile(path.join(runnerPath, 'node_modules', 'added.js'), 'runner');
+
+        assert.equal(manifest.version, '1.0.0');
+        await assert.rejects(fs.access(path.join(output, 'node_modules', 'added.js')), {
+          code: 'ENOENT',
+        });
+      });
+
+      await fs.unlink(app._homeyBuildPath);
+    }
+  });
+
   it('reuses a full build for a remote run and revalidates the files before upload', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
     const app = new App(appPath);

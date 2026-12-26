@@ -66,8 +66,9 @@ Commands take an exclusive lock while preparing, validating and packing the buil
 If another command is using `.homeybuild/`, retry once it finishes. Publishing
 uploads the archive packed during validation, even if you rebuild during the upload.
 
-Each local Docker run takes a private copy of the validated app in the system
-temporary directory before releasing the lock. Rebuilding the project won't
+Each local Docker run takes a private copy of the validated app before releasing
+the lock. The CLI uses the system temporary directory or, if that directory is
+inside the app, the project's parent directory. Rebuilding the project won't
 change a running app. Restart it to pick up a new build. Live widget previews
 and modules linked with `--link-modules` still use their original paths.
 The CLI removes the copy when the session ends.
