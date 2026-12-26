@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
+import { text } from 'node:stream/consumers';
 import { describe, it } from 'node:test';
 
 import App from '../../lib/App.js';
@@ -128,6 +132,41 @@ describe('reusing a Node.js build', () => {
     await fs.access(path.join(archive, 'node_modules', 'homey'));
   });
 
+  for (const fixture of ['node-basic', 'python-basic']) {
+    it(`keeps the existing ${fixture} build in place during validation`, async (t) => {
+      const appPath = await copyFixtureApp(t, fixture);
+      const app = AppFactory.getAppInstance(appPath);
+      await app.build();
+      await app.version('patch');
+      t.mock.method(os, 'tmpdir', () => {
+        return appPath;
+      });
+
+      let directory;
+      const validate = App.prototype.validate;
+      t.mock.method(App.prototype, 'validate', async function (options) {
+        directory = path.dirname(this._homeyBuildPath);
+        assert.equal(path.dirname(directory), appPath);
+        assert.equal(App.getManifest({ appPath: app._homeyBuildPath }).version, '1.0.0');
+        await assert.rejects(app.build(), /Another command is using/);
+
+        const files = await app._getAppSourceFiles();
+        assert.ok(
+          !files.some((file) => {
+            return file.includes(path.basename(directory));
+          }),
+        );
+
+        await validate.call(this, options);
+      });
+
+      const manifest = await app.validateProject();
+
+      assert.equal(manifest.version, '1.0.1');
+      await assert.rejects(fs.access(directory), { code: 'ENOENT' });
+    });
+  }
+
   it('restores the build on validation and compilation failures', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
     const app = new App(appPath);
@@ -152,10 +191,13 @@ describe('reusing a Node.js build', () => {
     assert.equal(await fs.readFile(entry, 'utf8'), original);
   });
 
-  it('leaves the build intact if it cannot be moved aside', async (t) => {
+  it('leaves the TypeScript build intact if it cannot be moved aside', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
     const app = new App(appPath);
     await app.build();
+    t.mock.method(App, 'usesTypeScript', () => {
+      return true;
+    });
     t.mock.method(fs, 'rename', async () => {
       throw new Error('build in use');
     });
@@ -167,6 +209,57 @@ describe('reusing a Node.js build', () => {
       code: 'ENOENT',
     });
   });
+
+  it(
+    'restores the runnable build after Ctrl+C during a TypeScript build script',
+    { skip: process.platform === 'win32' },
+    async (t) => {
+      const appPath = await copyFixtureApp(t, 'node-basic');
+      const app = new App(appPath);
+      await app.build();
+      await app.version('patch');
+      const tools = path.join(appPath, '.tools');
+      await fs.mkdir(tools);
+      await fs.writeFile(
+        path.join(tools, 'npx'),
+        `#!/bin/sh
+echo '{"compilerOptions":{"outDir":"./.homeybuild"}}'
+`,
+        { mode: 0o755 },
+      );
+      // Simulate Ctrl+C in the CLI's own foreground process group.
+      await fs.writeFile(
+        path.join(appPath, 'package.json'),
+        JSON.stringify({
+          devDependencies: { typescript: '*' },
+          scripts: { build: 'kill -INT 0' },
+        }),
+      );
+
+      const cli = spawn(process.execPath, ['bin/homey.mjs', 'app', 'validate', '--path', appPath], {
+        cwd: path.resolve(import.meta.dirname, '../..'),
+        detached: true,
+        env: {
+          ...process.env,
+          HOMEY_HOME: tools,
+          HOMEY_SKIP_STARTUP_NOTIFIERS: '1',
+          PATH: `${tools}${path.delimiter}${process.env.PATH}`,
+          npm_config_offline: 'true',
+        },
+        timeout: 30000,
+      });
+      const [[status], stdout, stderr] = await Promise.all([
+        once(cli, 'close'),
+        text(cli.stdout),
+        text(cli.stderr),
+      ]);
+
+      assert.equal(status, 1, stderr);
+      assert.match(stdout, /Validation cancelled/);
+      assert.equal(App.getManifest({ appPath: app._homeyBuildPath }).version, '1.0.0');
+      await app.prepareBuild({ skipBuild: true });
+    },
+  );
 
   it('keeps an interrupted validation backup available for recovery', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
