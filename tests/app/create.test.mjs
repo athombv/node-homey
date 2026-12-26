@@ -35,7 +35,10 @@ async function createHeadless(t, answers) {
   await AppFactory.createApp({ appPath: cwd, answers: completeAnswers(answers) });
 
   const appPath = path.join(cwd, answers.id);
-  const appJson = JSON.parse(await fs.readFile(path.join(appPath, 'app.json'), 'utf8'));
+  await assert.rejects(fs.access(path.join(appPath, 'app.json')), { code: 'ENOENT' });
+  const appJson = JSON.parse(
+    await fs.readFile(path.join(appPath, '.homeycompose', 'app.json'), 'utf8'),
+  );
   const exists = (file) =>
     fs.access(path.join(appPath, file)).then(
       () => true,

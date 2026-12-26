@@ -148,6 +148,7 @@ export const handler = async (yargs) => {
       brandColor: manifest.brandColor,
       submissionType: yargs.type,
       images: collectImages(appPath, manifest),
+      useLocalReviewManifest: true,
       useLocalReviewImages: true,
       useLocalReviewInstructions: true,
       onExtracted: (extraction) => {

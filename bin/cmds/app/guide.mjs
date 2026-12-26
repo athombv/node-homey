@@ -79,7 +79,14 @@ async function projectGuidance(appPath) {
   }
 
   if (isCompose) {
-    lines.push('- Edit `.homeycompose/app.json`. Homey Compose generates the root `app.json`.');
+    lines.push(
+      '- Edit `.homeycompose/app.json` for app metadata. Builds write `.homeybuild/app.json`.',
+    );
+    if (existsSync(path.join(appPath, 'app.json'))) {
+      lines.push(
+        '- The root `app.json` is no longer updated. Check scripts and CI before removing it.',
+      );
+    }
   } else if (hasComposeFolder) {
     lines.push(
       '- **Warning** — `.homeycompose/app.json` is missing. Older apps can use the root `app.json`, but `homey app driver create` requires the Compose manifest.',
@@ -94,7 +101,7 @@ async function projectGuidance(appPath) {
       isCompose
         ? '- Use `homey app driver create` or `homey app flow create` to add new components.'
         : '- Use `homey app flow create` to add Flow cards.',
-      '- Validation regenerates the manifest and can update locales. Review the resulting diff.',
+      '- Validation can update locales and driver views. Review the resulting diff.',
     );
   } else {
     lines.push(
