@@ -319,6 +319,14 @@ describe('app publish characterization', () => {
 
   it('characterizes an upload failure after validation as retaining the version bump', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
+    const root = path.join(appPath, 'app.json');
+    const compose = path.join(appPath, '.homeycompose');
+    await fs.mkdir(path.join(compose, 'locales'), { recursive: true });
+    await fs.rename(root, path.join(compose, 'app.json'));
+    await fs.writeFile(
+      path.join(compose, 'locales', 'en.json'),
+      JSON.stringify({ $app: { name: 'Assembled app' } }),
+    );
     const app = new App(appPath);
     const uploadError = new Error('upload failed');
 
@@ -340,6 +348,7 @@ describe('app publish characterization', () => {
       }
 
       if (name === 'text') {
+        assert.match(questions[0].message, /Assembled app v1\.0\.1/);
         return { text: 'Fixture patch release.' };
       }
 
@@ -359,7 +368,8 @@ describe('app publish characterization', () => {
       },
     );
 
-    const manifest = JSON.parse(await fs.readFile(path.join(appPath, 'app.json'), 'utf8'));
+    await assert.rejects(fs.access(root), { code: 'ENOENT' });
+    const manifest = App.getComposeManifest({ appPath });
     assert.strictEqual(manifest.version, '1.0.1');
   });
 });

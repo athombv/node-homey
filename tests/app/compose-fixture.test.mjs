@@ -129,6 +129,26 @@ describe('Compose fixture characterization', () => {
     assert.equal(translated.mock.calls[1].arguments[2], 'Localized fixture');
   });
 
+  it('keeps TypeScript from replacing the assembled manifest with a stale import', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    const app = new App(appPath);
+    const root = path.join(appPath, 'app.json');
+    const built = path.join(appPath, '.homeybuild', 'app.json');
+    const stale = JSON.stringify({ version: '0.1.0' });
+    await fs.writeFile(root, stale);
+    t.mock.method(App, 'usesTypeScript', () => {
+      return true;
+    });
+    t.mock.method(App, 'transpileToTypescript', async () => {
+      await fs.copyFile(root, built);
+    });
+
+    await app.build();
+
+    assert.equal(JSON.parse(await fs.readFile(built, 'utf8')).version, '1.0.0');
+    assert.equal(await fs.readFile(root, 'utf8'), stale);
+  });
+
   it('generates the same manifest repeatedly from Compose sources', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-compose-esm');
 

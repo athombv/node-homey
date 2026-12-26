@@ -145,16 +145,22 @@ describe('app command JSON output', () => {
     assert.deepEqual(after, before);
   });
 
-  for (const root of ['tracked', 'ignored', 'missing']) {
+  for (const root of ['tracked', 'ignored', 'missing', 'untracked']) {
     it(`commits and tags Compose versions when the generated manifest is ${root}`, async (t) => {
       const appPath = await copyFixtureApp(t, 'node-compose-esm');
       if (root === 'missing') {
         await fs.unlink(path.join(appPath, 'app.json'));
       }
-      if (root === 'ignored')
+      if (root === 'ignored') {
         await fs.appendFile(path.join(appPath, '.gitignore'), '\n/app.json\n');
+      }
 
       const git = initGit(appPath);
+      if (root === 'untracked') {
+        git('rm', '--cached', 'app.json');
+        git('commit', '-qm', 'Stop tracking generated manifest');
+      }
+
       const result = runApp(t, appPath, [
         'version',
         'patch',
@@ -171,7 +177,7 @@ describe('app command JSON output', () => {
       const committed = git('diff', '--name-only', 'HEAD~1', 'HEAD').split('\n');
       const expected = ['.homeychangelog.json', '.homeycompose/app.json'];
       assert.deepEqual(committed, expected);
-      assert.equal(git('status', '--porcelain'), '');
+      assert.equal(git('status', '--porcelain'), root === 'untracked' ? '?? app.json' : '');
       await assert.rejects(fs.access(path.join(appPath, 'locales', 'nl.json')), { code: 'ENOENT' });
     });
   }
