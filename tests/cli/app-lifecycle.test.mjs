@@ -24,6 +24,38 @@ describe('CLI app lifecycle fixtures', () => {
     );
   });
 
+  it('checks TypeScript configuration in the app selected with --path', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+    const homeyHome = createIsolatedHomeyHome();
+    t.after(() => {
+      removeHomeyHome(homeyHome);
+    });
+
+    await fs.writeFile(
+      path.join(appPath, 'package.json'),
+      JSON.stringify({ devDependencies: { typescript: '*' }, scripts: { build: 'node -v' } }),
+    );
+    await fs.writeFile(
+      path.join(appPath, 'tsconfig.json'),
+      JSON.stringify({ compilerOptions: { outDir: './.homeybuild' } }),
+    );
+    // Keep the configuration lookup local and avoid downloading a compiler.
+    if (process.platform === 'win32') {
+      await fs.writeFile(path.join(homeyHome, 'npx.cmd'), '@type tsconfig.json\r\n');
+    } else {
+      await fs.writeFile(path.join(homeyHome, 'npx'), '#!/bin/sh\ncat tsconfig.json\n', {
+        mode: 0o755,
+      });
+    }
+
+    const result = runHomey(['app', 'validate', '--path', appPath, '--level', 'debug'], homeyHome, {
+      env: { PATH: `${homeyHome}${path.delimiter}${process.env.PATH}`, npm_config_offline: 'true' },
+    });
+
+    assertSuccess(result, 'homey app validate --path');
+    assert.match(result.stdout, /Typescript compilation successful/);
+  });
+
   it('validates a Compose ESM app without a generated manifest', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-compose-esm');
     await fs.unlink(path.join(appPath, 'app.json'));
