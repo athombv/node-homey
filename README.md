@@ -76,8 +76,9 @@ Rebuild once after upgrading from a CLI without this marker. `app validate`,
 `app review` and `app translate` check the current project and preserve any
 existing build. They do not update the files reused by `--skip-build`.
 
-JavaScript and Python validation uses a temporary output directory and leaves
-`.homeybuild/` in place. TypeScript build scripts require `.homeybuild/`, so the
+For JavaScript and Python, validation uses a temporary directory outside the app
+and leaves `.homeybuild/` in place. If the system temp directory is inside the app,
+the CLI uses the app’s parent directory. TypeScript build scripts require `.homeybuild/`, so the
 CLI temporarily saves the previous build in `.homeybuild-validation/.homeybuild/`.
 If you press Ctrl+C, the CLI waits for the script to stop and restores the build.
 After a forced shutdown, check `.homeybuild-validation/` for the saved build and

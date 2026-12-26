@@ -146,7 +146,7 @@ describe('reusing a Node.js build', () => {
       const validate = App.prototype.validate;
       t.mock.method(App.prototype, 'validate', async function (options) {
         directory = path.dirname(this._homeyBuildPath);
-        assert.equal(path.dirname(directory), appPath);
+        assert.equal(path.dirname(directory), path.dirname(appPath));
         assert.equal(App.getManifest({ appPath: app._homeyBuildPath }).version, '1.0.0');
         await assert.rejects(app.build(), /Another command is using/);
 
