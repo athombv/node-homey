@@ -29,6 +29,20 @@ if (scenario !== 'install') {
   homey.baseUrl = `http://127.0.0.1:${http.address().port}`;
   server.of('/devkit').on('connection', (socket) => {
     socket.on('start', (options, callback) => {
+      if (scenario === 'queued-crash') {
+        const replies = ['event', 'getImage'].map((name) => {
+          return new Promise((resolve) => {
+            socket.emit(name, {}, (error) => {
+              console.log(`${name} reply: ${error}`);
+              resolve();
+            });
+          });
+        });
+        homey.devkit.uninstallApp = async () => {
+          await Promise.all(replies);
+        };
+      }
+
       callback();
     });
   });
@@ -41,7 +55,7 @@ if (scenario !== 'install') {
   DockerHelper.ensureDocker = async () => {
     return {
       async run(image, command, output, options) {
-        if (scenario === 'crash') {
+        if (scenario === 'crash' || scenario === 'queued-crash') {
           const url = options.Env.find((entry) => {
             return entry.startsWith('SERVER=');
           });

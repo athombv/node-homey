@@ -54,6 +54,15 @@ test('a runner startup crash fails even before Homey forwards any events', async
   assert.doesNotMatch(result.stderr, /UnhandledPromiseRejection/);
 });
 
+test('a startup crash replies to queued events and image requests before cleanup', async (t) => {
+  const result = await runSession(t, 'node-basic', ['run'], 'queued-crash');
+
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stdout, /event reply: Runner crashed/);
+  assert.match(result.stdout, /getImage reply: Runner crashed/);
+  assert.match(result.stdout, /Uninstalled/);
+});
+
 test('Ctrl+C stays successful when stopping the container returns a nonzero status', async (t) => {
   const result = await runSession(t, 'node-basic', ['run'], 'interrupt');
 
