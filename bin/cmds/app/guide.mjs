@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 import App from '../../../lib/App.js';
+import HomeyCompose from '../../../lib/HomeyCompose.js';
 import Log from '../../../lib/Log.js';
 
 export const desc = 'Show development guidance for this Homey app without building it';
@@ -79,7 +80,15 @@ async function projectGuidance(appPath) {
   }
 
   if (isCompose) {
-    lines.push('- Edit `.homeycompose/app.json`. Homey Compose generates the root `app.json`.');
+    lines.push(
+      '- Edit `.homeycompose/app.json` for app metadata. Builds write `.homeybuild/app.json`.',
+    );
+    if (HomeyCompose.getGeneratedManifestPath(appPath)) {
+      lines.push(
+        '- The CLI regenerates the root `app.json` while it exists. Move any manual edits into the Compose sources.',
+        '  To stop generating it, check imports, scripts and CI. Use CLI 4.10.0 or later everywhere, then delete the file and commit the removal if tracked.',
+      );
+    }
   } else if (hasComposeFolder) {
     lines.push(
       '- **Warning** — `.homeycompose/app.json` is missing. Older apps can use the root `app.json`, but `homey app driver create` requires the Compose manifest.',
@@ -94,7 +103,7 @@ async function projectGuidance(appPath) {
       isCompose
         ? '- Use `homey app driver create` or `homey app flow create` to add new components.'
         : '- Use `homey app flow create` to add Flow cards.',
-      '- Validation regenerates the manifest and can update locales. Review the resulting diff.',
+      '- Validation can update locales and driver views. Review the resulting diff.',
     );
   } else {
     lines.push(

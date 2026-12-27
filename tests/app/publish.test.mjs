@@ -317,8 +317,45 @@ describe('app publish characterization', () => {
     assert.strictEqual(manifest.version, '1.0.0');
   });
 
+  it('preserves edits made after an interactive version bump when publication aborts', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+    const source = path.join(appPath, '.homeycompose', 'app.json');
+    await fs.mkdir(path.dirname(source));
+    await fs.rename(path.join(appPath, 'app.json'), source);
+    const edited = JSON.stringify({
+      ...App.getComposeManifest({ appPath }),
+      version: '2.0.0',
+      name: { en: 'Concurrent edit' },
+    });
+    setHeadless(t, undefined);
+    const { apiCalls } = mockPublishApi(t);
+    const warning = t.mock.method(Log, 'warning', () => {});
+    t.mock.method(Log, 'prompt', async () => {
+      return { hasReadGuidelines: true, value: true, version: 'patch' };
+    });
+    t.mock.method(AthomApi, 'getProfile', async () => {
+      assert.equal(App.getComposeManifest({ appPath }).version, '1.0.1');
+      await fs.writeFile(source, edited);
+      return { roleIds: [] };
+    });
+
+    await assert.rejects(new App(appPath).publish(), /ID or version changed/);
+
+    assert.equal(apiCalls.length, 0);
+    assert.equal(await fs.readFile(source, 'utf8'), edited);
+    assert.match(warning.mock.calls[0].arguments[0], /Skipped version rollback/);
+  });
+
   it('characterizes an upload failure after validation as retaining the version bump', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
+    const root = path.join(appPath, 'app.json');
+    const compose = path.join(appPath, '.homeycompose');
+    await fs.mkdir(path.join(compose, 'locales'), { recursive: true });
+    await fs.rename(root, path.join(compose, 'app.json'));
+    await fs.writeFile(
+      path.join(compose, 'locales', 'en.json'),
+      JSON.stringify({ $app: { name: 'Assembled app' } }),
+    );
     const app = new App(appPath);
     const uploadError = new Error('upload failed');
 
@@ -340,6 +377,7 @@ describe('app publish characterization', () => {
       }
 
       if (name === 'text') {
+        assert.match(questions[0].message, /Assembled app v1\.0\.1/);
         return { text: 'Fixture patch release.' };
       }
 
@@ -359,7 +397,8 @@ describe('app publish characterization', () => {
       },
     );
 
-    const manifest = JSON.parse(await fs.readFile(path.join(appPath, 'app.json'), 'utf8'));
+    await assert.rejects(fs.access(root), { code: 'ENOENT' });
+    const manifest = App.getComposeManifest({ appPath });
     assert.strictEqual(manifest.version, '1.0.1');
   });
 });

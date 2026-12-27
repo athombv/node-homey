@@ -48,10 +48,9 @@ Run `homey app manifest --json` to inspect the assembled manifest without buildi
 or writing files. For example, list the driver IDs with
 `homey app manifest --json | jq -r '.drivers[]?.id'`.
 
-When `.homeycompose/app.json` exists, the CLI reads it to select the runtime.
-`homey app build`, `homey app validate` and `homey app run` generate the root
-`app.json` from Compose sources, even if the previous output is missing or invalid.
-Node.js apps using `--skip-build` still need a previously built app.
+If `.homeycompose/app.json` exists, edit it for app metadata. Builds write the
+assembled manifest to `.homeybuild/app.json`. Builds, validation and version
+changes overwrite the root `app.json` only if it already exists.
 
 Without `.homeycompose/app.json`, the root `app.json` remains the source manifest.
 

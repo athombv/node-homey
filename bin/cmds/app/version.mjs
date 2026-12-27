@@ -24,7 +24,7 @@ export const builder = (yargs) => {
 
 export const handler = withJsonOutput(async (argv) => {
   const app = AppFactory.getAppInstance(argv.path);
-  const update = await app.version(argv.next);
+  const update = await app.version(argv.next, { commit: argv.commit });
 
   if (argv.changelog) {
     await app.changelog(argv.changelog);
