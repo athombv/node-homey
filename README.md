@@ -22,8 +22,9 @@ Or read the [getting started](https://apps.developer.homey.app/the-basics/gettin
 
 Run `homey app guide` from an app directory or pass `--path <app-directory>`.
 The guide reads the project and explains which files to edit, how to build
-and which validation level to use. It reads the editable manifest and leaves
-project files untouched. Outside an app directory it prints general guidance.
+and which validation level to use. It reads the editable manifest even when
+the generated root `app.json` is missing or stale. It leaves project files
+untouched. Outside an app directory it prints general guidance.
 
 `homey app create` includes an editable `AGENTS.md` by default for JavaScript,
 TypeScript and Python apps. It points coding agents to the installed CLI's guide.
@@ -46,37 +47,11 @@ doesn't write files, compile code, copy dependencies or validate the app.
 It works without an existing build. For example, list the driver IDs with
 `homey app manifest --json | jq -r '.drivers[]?.id'`.
 
-For Compose projects, edit `.homeycompose/app.json`. The CLI writes the assembled
-manifest to `.homeybuild/app.json` during a build. Validation uses temporary output.
-Building and validating can still update runtime locales and driver views.
+If `.homeycompose/app.json` exists, edit it for app metadata. Builds write the
+assembled manifest to `.homeybuild/app.json`. Builds, validation and version
+changes overwrite the root `app.json` only if it already exists.
 
-### Migrating an existing app
-
-Starting with CLI 4.10.0, new Compose apps have no root `app.json`. If your
-project has both `.homeycompose/app.json` and a root `app.json`, builds,
-validation and version bumps keep the root copy in sync, even if Git ignores it.
-Move any manual edits into the Compose sources before running those commands.
-
-To stop generating the root copy, first check imports, build scripts, tests and
-CI. Use CLI 4.10.0 or later everywhere, since older versions can recreate the file.
-Delete the root `app.json` and commit the deletion if Git tracks it. To opt back in,
-create an empty root `app.json` and run `homey app build`.
-
-Use `homey app manifest --json` for current metadata, `homey app version … --json`
-for the updated version and `homey app publish --json` for the uploaded build.
-Use `.homeybuild/app.json` only when you want the last built version.
-
-Check TypeScript imports and bundler configuration too. An import of
-`./app.json` can fail with `TS2307` on a clean checkout after removal.
-For runtime metadata, read the packaged app's
-`app.json` when the app starts. For compile-time metadata, use `homey app manifest --json`
-or have your build script read the assembled `.homeybuild/app.json` that the
-CLI stages before running `npm run build`. Treat that file as read-only. If your
-build script changes it, the CLI warns and restores the assembled manifest.
-Make changes in the Compose sources before starting the build.
-
-Without `.homeycompose/app.json`, keep the editable root `app.json`. This includes
-legacy apps with a `.homeycompose/` directory but no Compose manifest.
+Without `.homeycompose/app.json`, the root `app.json` remains the source manifest.
 
 ## Reusing a Node.js build
 
@@ -176,9 +151,6 @@ Place app-specific guidance in `.homeyreview.md` at the root of your app. All au
 modes apply the same ignore rules, file size limits and redaction as for source files.
 The reviewer includes nonblank guidance once and keeps App Store rules in effect.
 
-For apps with a `.homeycompose/` directory, the reviewer uses the validated manifest
-as `app.json`. Other apps submit the original file. Both follow the same ignore rules.
-
 The reviewer also applies `.gitignore` and `.homeyignore` to app images. Use `--verbose`
 or a dry run to see which app images were selected. Required assets still need to pass
 publish validation.
@@ -225,9 +197,9 @@ homey app version patch --changelog "Improve pairing" --json
 ```
 
 With `--commit`, the CLI also creates a Git commit and tag. It commits the editable
-manifest and any requested changelog update. Version changes check Compose
-inputs without rebuilding the app or rewriting runtime files.
-If you omit the changelog and no English entry
+manifest, the generated root manifest if already tracked, and any requested
+changelog update. Version changes apply localized manifest fields without
+rewriting runtime locale files. If you omit the changelog and no English entry
 exists, the CLI uses the version bump message for the tag. A failed tag
 leaves the commit in place and returns an error. Check the commit before
 retrying a version bump. Set `HOMEY_HEADLESS=1` to skip the optional push prompt.
