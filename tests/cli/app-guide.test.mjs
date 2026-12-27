@@ -31,18 +31,22 @@ describe('homey app guide', () => {
     const result = runGuide(t, appPath);
 
     assertSuccess(result, 'app guide');
-    assert.ok(result.stdout.includes('Office Lights v2.1.0 (`com.test.node-compose-esm`)'));
-    assert.match(result.stdout, /Platforms · local, cloud/);
-    assert.match(result.stdout, /Homey Apps SDK v3/);
+    assert.ok(result.stdout.startsWith('# Office Lights v2.1.0 (`com.test.node-compose-esm`)'));
+    assert.match(result.stdout, /Node\.js · SDK v3 · local, cloud · CLI \d/);
     assert.match(result.stdout, /Edit `\.homeycompose\/app\.json`/);
     assert.match(result.stdout, /driver\.compose\.json/);
-    assert.match(result.stdout, /Use `homey app driver create`/);
-    assert.match(result.stdout, /regenerates the root `app\.json` while it exists/);
-    assert.match(result.stdout, /check imports, scripts and CI.*commit the removal/);
+    assert.match(result.stdout, /\.homeycompose\/flow\//);
+    assert.match(result.stdout, /Validation can update locales and driver views/);
+    assert.match(result.stdout, /^## Optional migration .*delete the root `app\.json`$/m);
+    assert.match(result.stdout, /manual edits.*Compose/);
+    assert.match(result.stdout, /imports, scripts and CI/);
+    assert.match(result.stdout, /CLI 4\.10\.0 or later/);
+    assert.match(result.stdout, /commit the removal if tracked/);
+    assert.match(result.stdout, /empty root `app\.json`.*`homey app build`/);
     assert.doesNotMatch(result.stdout, /Warning/);
     assert.match(result.stdout, /homey app validate --level debug/);
-    assert.match(result.stdout, /--skip-build.*complete build/);
-    assert.match(result.stdout, /homey app version.*homey app publish.*--json/);
+    assert.match(result.stdout, /homey app manifest --json/);
+    assert.match(result.stdout, /homey app --help/);
     assert.strictEqual(await fs.readFile(manifestPath, 'utf8'), manifest);
     assert.deepStrictEqual(await listTree(appPath), files);
   });
@@ -54,14 +58,12 @@ describe('homey app guide', () => {
 
     assertSuccess(result, 'app guide');
     assert.ok(result.stdout.includes('My Lights v1.0.0 (`com.test.node-basic`)'));
-    assert.doesNotMatch(result.stdout, /Platforms/);
+    assert.match(result.stdout, /Node\.js · SDK v3 · CLI \d/);
+    assert.doesNotMatch(result.stdout, /Optional migration/);
   });
 
   it('recognizes TypeScript and a root manifest without running the build', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
-    const workflows = path.join(appPath, '.github', 'workflows');
-    await fs.mkdir(workflows, { recursive: true });
-    await fs.writeFile(path.join(workflows, 'homey-app-validate.yml'), '');
     await fs.writeFile(
       path.join(appPath, 'package.json'),
       JSON.stringify({
@@ -74,7 +76,7 @@ describe('homey app guide', () => {
 
     assertSuccess(result, 'app guide');
     assert.match(result.stdout, /TypeScript/);
-    assert.match(result.stdout, /homey-app-validate\.yml/);
+    assert.match(result.stdout, /Validation runs `npm run build`/);
     assert.match(result.stdout, /Edit the root `app\.json`/);
     assert.doesNotMatch(result.stdout, /\.homeycompose/);
   });
@@ -86,14 +88,12 @@ describe('homey app guide', () => {
     const result = runGuide(t, appPath);
 
     assertSuccess(result, 'app guide');
-    assert.match(result.stdout, /Python apps always rebuild/);
-    assert.doesNotMatch(result.stdout, /--skip-build/);
+    assert.match(result.stdout, /Run and install always rebuild/);
+    assert.doesNotMatch(result.stdout, /Optional migration/);
     assert.match(result.stdout, /homey app dependencies --help/);
     assert.match(result.stdout, /Warning.*`\.homeycompose\/app\.json` is missing/);
-    assert.match(result.stdout, /Older apps can use the root `app\.json`/);
+    assert.match(result.stdout, /Edit the root `app\.json`/);
     assert.match(result.stdout, /`homey app driver create` requires the Compose manifest/);
-    assert.doesNotMatch(result.stdout, /Use `homey app driver create`/);
-    assert.match(result.stdout, /Use `homey app flow create`/);
     assert.match(result.stdout, /driver\.compose\.json/);
   });
 
@@ -111,17 +111,30 @@ describe('homey app guide', () => {
 
       assertSuccess(result, 'app guide');
       assert.match(result.stdout, /Compose ESM v1\.0\.0/);
-      assert.doesNotMatch(result.stdout, /Warning|Restore/);
+      assert.doesNotMatch(result.stdout, /Warning/);
       assert.match(result.stdout, /Builds write `\.homeybuild\/app\.json`/);
       if (problem === 'missing') {
-        assert.doesNotMatch(result.stdout, /regenerates the root|commit the removal/);
+        assert.doesNotMatch(result.stdout, /Optional migration|delete the root/i);
         await assert.rejects(fs.access(rootPath), { code: 'ENOENT' });
       } else {
-        assert.match(result.stdout, /regenerates the root/);
+        assert.match(result.stdout, /Optional migration/);
         assert.strictEqual(await fs.readFile(rootPath, 'utf8'), '{');
       }
     });
   }
+
+  it('does not suggest deleting a linked root manifest', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    const rootPath = path.join(appPath, 'app.json');
+    await fs.unlink(rootPath);
+    await fs.link(path.join(appPath, '.homeycompose', 'app.json'), rootPath);
+
+    const result = runGuide(t, appPath);
+
+    assertSuccess(result, 'app guide');
+    assert.match(result.stdout, /Edit `\.homeycompose\/app\.json`/);
+    assert.doesNotMatch(result.stdout, /Optional migration|delete the root/i);
+  });
 
   it('uses the localized name and runtime from Compose even with stale root output', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-compose-esm');
@@ -139,7 +152,7 @@ describe('homey app guide', () => {
 
     assertSuccess(result, 'app guide');
     assert.match(result.stdout, /Localized Lights v1\.0\.0/);
-    assert.match(result.stdout, /Python apps always rebuild/);
+    assert.match(result.stdout, /Python · SDK v3/);
     assert.doesNotMatch(result.stdout, /Compose ESM|Node\.js|--skip-build/);
   });
 
@@ -163,15 +176,16 @@ describe('homey app guide', () => {
 
     assertSuccess(result, 'app guide');
     assert.match(result.stdout, /Warning.*both .* are missing/);
-    assert.doesNotMatch(result.stdout, /No Homey app found/);
+    assert.doesNotMatch(result.stdout, /No Homey app found|homey app validate|Optional migration/);
   });
 
-  it('shows general guidance outside an app', (t) => {
+  it('only suggests finding or creating an app outside a project', (t) => {
     const result = runGuide(t);
 
     assertSuccess(result, 'app guide');
     assert.match(result.stdout, /homey app create --help/);
-    assert.match(result.stdout, /homey app --help/);
+    assert.match(result.stdout, /homey app guide --path/);
+    assert.doesNotMatch(result.stdout, /homey app validate|Optional migration/);
   });
 
   it('reports an invalid manifest instead of guessing the project layout', async (t) => {
