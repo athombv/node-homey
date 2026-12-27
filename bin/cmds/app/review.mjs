@@ -6,6 +6,7 @@ import { AIReviewer } from '@homey/app-reviewer';
 import Log from '../../../lib/Log.js';
 import AppFactory from '../../../lib/AppFactory.js';
 import AppPython from '../../../lib/AppPython.js';
+import HomeyCompose from '../../../lib/HomeyCompose.js';
 import { ClaudeReviewClient } from '../../../lib/app/ClaudeReviewClient.mjs';
 import { CodexReviewClient } from '../../../lib/app/CodexReviewClient.mjs';
 import { ReviewProgress } from '../../../lib/app/ReviewProgress.mjs';
@@ -105,7 +106,8 @@ export const handler = async (yargs) => {
 
   try {
     const appPath = path.resolve(yargs.path);
-    if (!fs.existsSync(path.join(appPath, 'app.json'))) {
+    const { manifestPath } = HomeyCompose.resolveManifestSource(appPath);
+    if (!fs.existsSync(manifestPath)) {
       throw new Error(
         `No app.json found in ${appPath}. Run this from a Homey app directory or pass --path.`,
       );
@@ -130,8 +132,7 @@ export const handler = async (yargs) => {
 
     // Structural rules are the validator's job: an app that fails publish
     // validation can never reach the store review, so don't spend tokens on it.
-    await validateForPublish(appPath, { quiet: yargs.json });
-    const manifest = JSON.parse(fs.readFileSync(path.join(appPath, 'app.json'), 'utf-8'));
+    const manifest = await validateForPublish(appPath, { quiet: yargs.json });
 
     if (!yargs.json) {
       Log.info(`→ Reviewing ${manifest.id}@${manifest.version} (${yargs.type})`);
@@ -147,6 +148,8 @@ export const handler = async (yargs) => {
       brandColor: manifest.brandColor,
       submissionType: yargs.type,
       images: collectImages(appPath, manifest),
+      // Legacy Compose apps also assemble files into their editable root manifest.
+      useLocalReviewManifest: fs.existsSync(path.join(appPath, '.homeycompose')),
       useLocalReviewImages: true,
       useLocalReviewInstructions: true,
       onExtracted: (extraction) => {
@@ -269,8 +272,10 @@ async function validateForPublish(appPath, { quiet }) {
   if (quiet) console.log = console.error;
   try {
     const app = AppFactory.getAppInstance(appPath);
-    await app.preprocess({ copyAppProductionDependencies: app instanceof AppPython });
-    await app.validate({ level: 'publish' });
+    return await app.validateProject({
+      copyAppProductionDependencies: app instanceof AppPython,
+      level: 'publish',
+    });
   } finally {
     console.log = consoleLog;
   }

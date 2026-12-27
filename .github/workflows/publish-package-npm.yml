@@ -259,7 +259,7 @@ jobs:
         id: notes
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node .github/slack/announcement.mjs promotion
+        run: node scripts/announcement-eligibility.mjs
 
       - run: npm ci --ignore-scripts --audit=false
       - name: Validate release
@@ -286,7 +286,8 @@ jobs:
         run: node scripts/release-summary.mjs
 
   availability:
-    name: Verify the npm tag and download
+    # Isolated alpha releases can share a develop commit. Identify the upload even if its Git tag push failed.
+    name: Verify the npm tag and download${{ needs.alpha.outputs.published_version && format(' (v{0})', needs.alpha.outputs.published_version) || '' }}
     needs: [alpha, publish]
     if: ${{ !cancelled() && (needs.alpha.outputs.published_version != '' || needs.publish.outputs.published_version != '') }}
     runs-on: ubuntu-latest
@@ -318,27 +319,13 @@ jobs:
     name: Report npm deployment
     needs: availability
     if: ${{ !cancelled() && needs.availability.result == 'success' }}
-    runs-on: ubuntu-latest
     permissions: {}
-    steps:
-      - name: Normalize deployment channel
-        id: destination
-        env:
-          CHANNEL: ${{ vars.SLACK_DEVELOPMENT_NOTIFICATIONS_CHANNEL_ID }}
-        run: |
-          [[ "$CHANNEL" =~ ^[[:space:]]*([CG][A-Z0-9]+)[[:space:]]*$ ]] || exit 1
-          echo "channel=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
-      - name: Send compact deployment notice
-        uses: slackapi/slack-github-action@v4.0.0
-        with:
-          errors: true
-          method: chat.postMessage
-          token: ${{ secrets.SLACK_HOMEY_GITHUB_APP }}
-          payload: |
-            channel: "${{ steps.destination.outputs.channel }}"
-            text: "✅ <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|homey@${{ needs.availability.outputs.version }}> published to npm"
-            unfurl_links: false
-            unfurl_media: false
+    uses: ./.github/workflows/platform-notify.yml
+    with:
+      operation: deployment
+      release_tag: v${{ needs.availability.outputs.version }}
+    secrets:
+      HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN: ${{ secrets.HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN }}
 
   announcement:
     name: Announce npm release
@@ -346,40 +333,13 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.availability.result == 'success' &&
       (github.ref == 'refs/heads/develop' || needs.publish.outputs.announce == 'true') }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - name: Prepare Slack release notification
-        env:
-          CHANNEL: ${{ vars.SLACK_TESTING_HOMEY_DEVELOPER_PLATFORM_CHANNEL_ID }}
-          VERSION: ${{ needs.availability.outputs.version }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          [[ "$CHANNEL" =~ ^[CG][A-Z0-9]+$ ]] || exit 1
-          if [[ "$VERSION" == *-alpha.* ]]; then
-            jq -n --arg tag "v$VERSION" '{tagName: $tag}' > "$RUNNER_TEMP/announcement.json"
-          else
-            RELEASE_TAG="v$VERSION" node .github/slack/announcement.mjs published > "$RUNNER_TEMP/announcement.json"
-          fi
-          unset GH_TOKEN
-          node .github/slack/release.mjs < "$RUNNER_TEMP/announcement.json" |
-            jq -e --arg channel "$CHANNEL" '.channel = $channel' > "$RUNNER_TEMP/slack-release-notification.json"
-      - name: Send Slack release notification
-        uses: slackapi/slack-github-action@v4.0.0
-        with:
-          errors: true
-          method: chat.postMessage
-          token: ${{ secrets.SLACK_HOMEY_GITHUB_APP }}
-          payload-file-path: ${{ runner.temp }}/slack-release-notification.json
+    permissions: {}
+    uses: ./.github/workflows/platform-notify.yml
+    with:
+      operation: slack-release
+      release_tag: v${{ needs.availability.outputs.version }}
+    secrets:
+      HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN: ${{ secrets.HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN }}
 
   community:
     name: Announce verified stable release
@@ -400,9 +360,10 @@ jobs:
     needs: availability
     if: ${{ !cancelled() && needs.availability.result == 'success' }}
     permissions: {}
-    uses: ./.github/workflows/platform-refresh.yml
+    uses: ./.github/workflows/platform-notify.yml
     with:
-      version: ${{ needs.availability.outputs.version }}
+      operation: dashboard
+      release_tag: v${{ needs.availability.outputs.version }}
     secrets:
       HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN: ${{ secrets.HOMEY_GITHUB_ACTIONS_BOT_PERSONAL_ACCESS_TOKEN }}
 
@@ -419,11 +380,11 @@ jobs:
           AVAILABILITY: ${{ needs.availability.result }}
           WAIT_SECONDS: ${{ needs.availability.outputs.seconds }}
           DEPLOYMENT: ${{ needs.deployment.result }}
+          DEPLOYMENT_RUN: ${{ needs.deployment.outputs.run_id }}
+          ANNOUNCEMENT_RUN: ${{ needs.announcement.outputs.run_id }}
           ANNOUNCEMENT: ${{ needs.announcement.result }}
           COMMUNITY: ${{ needs.community.result }}
           COMMUNITY_RUN: ${{ needs.community.outputs.run_id }}
-          SLACK: ${{ needs.community.outputs.slack || needs.community.result }}
-          DISCORD: ${{ needs.community.outputs.discord || needs.community.result }}
           DASHBOARD: ${{ needs.dashboard.result }}
           DASHBOARD_RUN: ${{ needs.dashboard.outputs.run_id }}
           ANNOUNCE: ${{ needs.publish.outputs.announce }}
@@ -435,12 +396,17 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == testing && "$ANNOUNCE" != true ]]; then
             ANNOUNCEMENT="beta announcement disabled"
           fi
-          if [[ "$COMMUNITY_RUN" =~ ^[0-9]+$ ]]; then
-            COMMUNITY="[$COMMUNITY](https://github.com/athombv/homey-developer-platform/actions/runs/$COMMUNITY_RUN)"
-          fi
-          if [[ "$DASHBOARD_RUN" =~ ^[0-9]+$ ]]; then
-            DASHBOARD="[$DASHBOARD](https://github.com/athombv/homey-developer-platform/actions/runs/$DASHBOARD_RUN)"
-          fi
+          link_result() {
+            if [[ "$2" =~ ^[0-9]+$ ]]; then
+              echo "[$1](https://github.com/athombv/homey-developer-platform/actions/runs/$2)"
+            else
+              echo "$1"
+            fi
+          }
+          DEPLOYMENT="$(link_result "$DEPLOYMENT" "$DEPLOYMENT_RUN")"
+          ANNOUNCEMENT="$(link_result "$ANNOUNCEMENT" "$ANNOUNCEMENT_RUN")"
+          COMMUNITY="$(link_result "$COMMUNITY" "$COMMUNITY_RUN")"
+          DASHBOARD="$(link_result "$DASHBOARD" "$DASHBOARD_RUN")"
           {
             echo "## Delivery of homey@$VERSION"
             echo
@@ -457,7 +423,5 @@ jobs:
             echo "| Deployment notice | $DEPLOYMENT |"
             echo "| Testing announcement | $ANNOUNCEMENT |"
             echo "| Community notifications | $COMMUNITY |"
-            echo "| Homey Community Slack | $SLACK |"
-            echo "| Homey Community Discord | $DISCORD |"
-            echo "| Slack topic and dashboard | $DASHBOARD |"
+            echo "| Developer dashboard | $DASHBOARD |"
           } >> "$GITHUB_STEP_SUMMARY"

@@ -35,7 +35,6 @@ read_response() {
 }
 case "$*" in
   *--method*POST*) echo "$*" >> "$CALLS"; echo 456 ;;
-  */runs/456/jobs*) read_response jobs "$JOBS_FAILURES" "$JOBS" ;;
   */runs/456*) read_response status "$STATUS_FAILURES" "$RESULT" ;;
   *) exit 1 ;;
 esac
@@ -58,14 +57,7 @@ esac
       CALLS: calls,
       READS: reads,
       STATUS_FAILURES: '0',
-      JOBS_FAILURES: '0',
       RESULT: 'success',
-      JOBS: JSON.stringify({
-        jobs: [
-          { name: 'Slack / #release-test', conclusion: 'success' },
-          { name: 'Discord / #release-test', conclusion: 'success' },
-        ],
-      }),
       ...overrides,
     },
     encoding: 'utf8',
@@ -80,52 +72,35 @@ esac
   };
 }
 
-test('dispatches once with the package, source and preview ref', (t) => {
-  for (const [repo, product] of [
-    ['node-homey', 'homey'],
-    ['node-homey-api', 'homey-api'],
-    ['node-homey-mcp', '@homey/mcp'],
-  ]) {
-    const { result, calls, output } = dispatch(t, { GITHUB_REPOSITORY: `athombv/${repo}` });
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(calls.trim().split('\n').length, 1);
-    assert.ok(
-      calls.includes(
-        `ref=candidate -f inputs[product]=${product} -f inputs[operation]=preview -f inputs[release_tag]=v1.2.3 -f inputs[source_run_id]=123`,
-      ),
-    );
-    assert.match(output, /run_id=456/);
-  }
+const { name } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+
+test('sends only this package and the source run, without reading platform jobs', (t) => {
+  const { result, calls, output, reads } = dispatch(t);
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(
+    calls.includes(
+      `ref=candidate -f inputs[product]=${name} -f inputs[operation]=preview -f inputs[release_tag]=v1.2.3 -f inputs[source_run_id]=123`,
+    ),
+  );
+  assert.equal(output, 'run_id=456\n');
+  assert.deepEqual(reads, ['status']);
 });
 
-test('discards failed GitHub JSON responses and retries only reads', (t) => {
-  const { result, calls, reads, output } = dispatch(t, {
-    STATUS_FAILURES: '1',
-    JOBS_FAILURES: '1',
-  });
-
+test('retries failed reads without repeating a dispatch', (t) => {
+  const { result, calls, reads } = dispatch(t, { STATUS_FAILURES: '1' });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(calls.trim().split('\n').length, 1);
-  assert.deepEqual(reads, ['status', 'status', 'jobs', 'jobs']);
-  assert.equal(output, 'run_id=456\nslack=#release-test success\ndiscord=#release-test success\n');
+  assert.deepEqual(reads, ['status', 'status']);
 });
 
-test('persistent read failures stop after four attempts and retain the original run ID', (t) => {
-  for (const endpoint of ['status', 'jobs']) {
-    const { result, calls, reads, output, summary } = dispatch(t, {
-      [`${endpoint.toUpperCase()}_FAILURES`]: '10',
-    });
-
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /platform run 456/);
-    assert.equal(calls.trim().split('\n').length, 1);
-    const attempts = reads.filter((read) => {
-      return read === endpoint;
-    });
-    assert.equal(attempts.length, 4);
-    assert.equal(output, 'run_id=456\n');
-    assert.match(summary, /actions\/runs\/456/);
-  }
+test('persistent read failures retain the run ID for recovery', (t) => {
+  const { result, calls, reads, output, summary } = dispatch(t, { STATUS_FAILURES: '10' });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /platform run 456/);
+  assert.equal(calls.trim().split('\n').length, 1);
+  assert.equal(reads.length, 4);
+  assert.equal(output, 'run_id=456\n');
+  assert.match(summary, /actions\/runs\/456/);
 });
 
 test('rejects unauthorized operations before contacting the platform', (t) => {
@@ -133,8 +108,12 @@ test('rejects unauthorized operations before contacting the platform', (t) => {
     { OPERATION: 'release' },
     { OPERATION: 'validate' },
     { OPERATION: 'unknown' },
-    { GITHUB_REPOSITORY: 'other/node-homey' },
+    { GITHUB_REPOSITORY: 'other/fork' },
     { GITHUB_EVENT_NAME: 'push' },
+    { OPERATION: 'deployment', GITHUB_EVENT_NAME: 'pull_request' },
+    { OPERATION: 'slack-release', GITHUB_REF: 'refs/heads/production' },
+    { OPERATION: 'slack-resend', GITHUB_REF: 'refs/heads/feature' },
+    { OPERATION: 'dashboard', GITHUB_REF: 'refs/heads/feature' },
   ]) {
     const { result, calls } = dispatch(t, env);
     assert.equal(result.status, 1);
@@ -142,27 +121,35 @@ test('rejects unauthorized operations before contacting the platform', (t) => {
   }
 });
 
-test('partial failure on master reports both outcomes and the recovery link', (t) => {
+test('propagates partial failures and points operators to the platform run', (t) => {
   const { result, calls, summary, output } = dispatch(t, {
     OPERATION: 'release',
     GITHUB_EVENT_NAME: 'push',
     GITHUB_REF: 'refs/heads/production',
     RESULT: 'failure',
-    JOBS: JSON.stringify({
-      jobs: [
-        { name: 'Slack / #developers', conclusion: 'success' },
-        { name: 'Discord / #release-test', conclusion: 'failure' },
-      ],
-    }),
   });
   assert.equal(result.status, 1);
   assert.match(calls, /ref=master/);
   assert.match(summary, /homey-developer-platform\/actions\/runs\/456/);
-  assert.equal(output, 'run_id=456\nslack=#developers success\ndiscord=#release-test failure\n');
+  assert.equal(output, 'run_id=456\n');
 });
 
-test('a successful platform run must include every requested destination', (t) => {
-  const env = { JOBS: '{"jobs":[]}' };
-  assert.equal(dispatch(t, env).result.status, 1);
-  assert.equal(dispatch(t, { ...env, OPERATION: 'forum-preview' }).result.status, 0);
+test('uses the preview ref only for previews and passes the published version to dashboard refreshes', (t) => {
+  for (const [operation, ref] of [
+    ['slack-preview', 'candidate'],
+    ['forum-preview', 'candidate'],
+    ['slack-resend', 'master'],
+    ['deployment', 'master'],
+    ['slack-release', 'master'],
+    ['dashboard', 'master'],
+  ]) {
+    const { result, calls } = dispatch(t, { OPERATION: operation });
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(calls.includes(`ref=${ref} `));
+    const published = operation === 'dashboard' ? `${name}@1.2.3` : '';
+    assert.ok(calls.includes(`inputs[published]=${published} `));
+  }
+  assert.ok(
+    dispatch(t, { OPERATION: 'dashboard', RELEASE_TAG: '' }).calls.includes('inputs[published]= '),
+  );
 });

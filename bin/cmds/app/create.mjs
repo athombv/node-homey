@@ -9,6 +9,7 @@ const REQUIRED = ['appName', 'appDescription', 'id', 'category'];
 const DEFAULTS = {
   platforms: ['local'],
   license: true,
+  agents: true,
   'programming-language': 'javascript',
   'github-workflows': false,
   eslint: true,
@@ -140,6 +141,10 @@ export const builder = (yargs) => {
       desc: 'Programming language (default: javascript)',
     })
     .option('license', { type: 'boolean', desc: 'Add the GPL3 license (default: true)' })
+    .option('agents', {
+      type: 'boolean',
+      desc: 'Include AGENTS.md for coding agents (default: true). Use --no-agents to skip it.',
+    })
     .option('eslint', { type: 'boolean', desc: 'Use ESLint, not for Python (default: true)' })
     .option('github-workflows', {
       type: 'boolean',

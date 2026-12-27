@@ -28,7 +28,11 @@ const firstCommand = rawArgs.find((arg) => !arg.startsWith('-'));
 const isCompletionGeneration = firstCommand === 'completion';
 const isCompletionQuery = rawArgs.includes('--get-yargs-completions');
 const isCompletionMode = isCompletionGeneration || isCompletionQuery;
-const shouldSkipStartupNotifiers = process.env.HOMEY_SKIP_STARTUP_NOTIFIERS === '1';
+// Startup messages run before command handlers can reserve stdout for JSON.
+const shouldSkipStartupNotifiers =
+  process.env.HOMEY_SKIP_STARTUP_NOTIFIERS === '1' ||
+  rawArgs.includes('--json') ||
+  rawArgs.includes('--json=true');
 
 function isDirectory(targetPath) {
   try {
