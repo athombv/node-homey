@@ -52,17 +52,23 @@ Building and validating can still update runtime locales and driver views.
 
 ### Migrating an existing app
 
-When `.homeycompose/app.json` exists, the CLI leaves any root `app.json` untouched.
-Before removing an old generated file, check for custom edits and update any
-scripts, tests or GitHub Actions that read it. Use `homey app manifest --json`
-for current metadata, `homey app version … --json` for the updated version and
-`homey app publish --json` for the uploaded build. Use `.homeybuild/app.json`
-only when you want the last built version. Older CLI versions may still require
-or regenerate a root file.
+Starting with CLI 4.10.0, new Compose apps have no root `app.json`. If your
+project has both `.homeycompose/app.json` and a root `app.json`, builds,
+validation and version bumps keep the root copy in sync, even if Git ignores it.
+Move any manual edits into the Compose sources before running those commands.
+
+To stop generating the root copy, first check imports, build scripts, tests and
+CI. Use CLI 4.10.0 or later everywhere, since older versions can recreate the file.
+Delete the root `app.json` and commit the deletion if Git tracks it. To opt back in,
+create an empty root `app.json` and run `homey app build`.
+
+Use `homey app manifest --json` for current metadata, `homey app version … --json`
+for the updated version and `homey app publish --json` for the uploaded build.
+Use `.homeybuild/app.json` only when you want the last built version.
 
 Check TypeScript imports and bundler configuration too. An import of
-`./app.json` can fail with `TS2307` on a clean checkout or bundle stale data
-when the old file is present. For runtime metadata, read the packaged app's
+`./app.json` can fail with `TS2307` on a clean checkout after removal.
+For runtime metadata, read the packaged app's
 `app.json` when the app starts. For compile-time metadata, use `homey app manifest --json`
 or have your build script read the assembled `.homeybuild/app.json` that the
 CLI stages before running `npm run build`. Treat that file as read-only. If your

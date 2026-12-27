@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 import App from '../../../lib/App.js';
+import HomeyCompose from '../../../lib/HomeyCompose.js';
 import Log from '../../../lib/Log.js';
 
 export const desc = 'Show development guidance for this Homey app without building it';
@@ -82,9 +83,10 @@ async function projectGuidance(appPath) {
     lines.push(
       '- Edit `.homeycompose/app.json` for app metadata. Builds write `.homeybuild/app.json`.',
     );
-    if (existsSync(path.join(appPath, 'app.json'))) {
+    if (HomeyCompose.getGeneratedManifestPath(appPath)) {
       lines.push(
-        '- The root `app.json` is no longer updated. Check scripts and CI before removing it.',
+        '- The CLI regenerates the root `app.json` while it exists. Move any manual edits into the Compose sources.',
+        '  To stop generating it, check imports, scripts and CI. Use CLI 4.10.0 or later everywhere, then delete the file and commit the removal if tracked.',
       );
     }
   } else if (hasComposeFolder) {

@@ -122,7 +122,10 @@ describe('app command JSON output', () => {
       version: '1.1.0',
     });
     assert.equal(JSON.parse(await fs.readFile(source, 'utf8')).version, '1.1.0');
-    assert.equal(JSON.parse(await fs.readFile(root, 'utf8')).version, '0.1.0');
+    const generated = JSON.parse(await fs.readFile(root, 'utf8'));
+    assert.equal(generated.version, '1.1.0');
+    assert.equal(generated.name.en, 'Localized app');
+    assert.equal(generated.drivers[0].id, 'fixture');
     assert.doesNotMatch(result.stderr, /Added FlowCard/);
     assert.match(result.stderr, /Updated changelog/);
     const changes = JSON.parse(
@@ -176,9 +179,34 @@ describe('app command JSON output', () => {
       assert.equal(git('tag', '-l', '--format=%(contents:subject)', 'v1.0.1'), 'New release');
       const committed = git('diff', '--name-only', 'HEAD~1', 'HEAD').split('\n');
       const expected = ['.homeychangelog.json', '.homeycompose/app.json'];
+      if (root === 'tracked') expected.push('app.json');
       assert.deepEqual(committed, expected);
+      const rootPath = path.join(appPath, 'app.json');
+      if (root === 'missing') {
+        await assert.rejects(fs.access(rootPath), { code: 'ENOENT' });
+      } else {
+        assert.equal(JSON.parse(await fs.readFile(rootPath, 'utf8')).version, '1.0.1');
+      }
       assert.equal(git('status', '--porcelain'), root === 'untracked' ? '?? app.json' : '');
       await assert.rejects(fs.access(path.join(appPath, 'locales', 'nl.json')), { code: 'ENOENT' });
+    });
+  }
+
+  for (const state of ['staged', 'unstaged']) {
+    it(`rejects version --commit before editing when root removal is ${state}`, async (t) => {
+      const appPath = await copyFixtureApp(t, 'node-compose-esm');
+      const git = initGit(appPath);
+      const before = git('rev-parse', 'HEAD');
+      await fs.unlink(path.join(appPath, 'app.json'));
+      if (state === 'staged') git('add', 'app.json');
+      const status = git('status', '--porcelain');
+
+      const result = runApp(t, appPath, ['version', 'patch', '--commit', '--json']);
+
+      assert.equal(result.status, 1);
+      assert.match(JSON.parse(result.stdout).error, /removal of app\.json/);
+      assert.equal(git('rev-parse', 'HEAD'), before);
+      assert.equal(git('status', '--porcelain'), status);
     });
   }
 

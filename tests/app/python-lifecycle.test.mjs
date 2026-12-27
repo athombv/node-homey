@@ -30,6 +30,10 @@ describe('Python lifecycle characterization', () => {
     );
     assert.deepStrictEqual(manifest.pythonPackages, []);
     assert.strictEqual(manifest.runtime, 'python');
+
+    await fs.writeFile(rootPath, '');
+    await app.build();
+    assert.deepStrictEqual(JSON.parse(await fs.readFile(rootPath, 'utf8')), manifest);
   });
 
   it('validates the current Python app and restores its previous build', async (t) => {

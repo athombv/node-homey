@@ -37,6 +37,8 @@ describe('homey app guide', () => {
     assert.match(result.stdout, /Edit `\.homeycompose\/app\.json`/);
     assert.match(result.stdout, /driver\.compose\.json/);
     assert.match(result.stdout, /Use `homey app driver create`/);
+    assert.match(result.stdout, /regenerates the root `app\.json` while it exists/);
+    assert.match(result.stdout, /check imports, scripts and CI.*commit the removal/);
     assert.doesNotMatch(result.stdout, /Warning/);
     assert.match(result.stdout, /homey app validate --level debug/);
     assert.match(result.stdout, /--skip-build.*complete build/);
@@ -112,8 +114,10 @@ describe('homey app guide', () => {
       assert.doesNotMatch(result.stdout, /Warning|Restore/);
       assert.match(result.stdout, /Builds write `\.homeybuild\/app\.json`/);
       if (problem === 'missing') {
+        assert.doesNotMatch(result.stdout, /regenerates the root|commit the removal/);
         await assert.rejects(fs.access(rootPath), { code: 'ENOENT' });
       } else {
+        assert.match(result.stdout, /regenerates the root/);
         assert.strictEqual(await fs.readFile(rootPath, 'utf8'), '{');
       }
     });

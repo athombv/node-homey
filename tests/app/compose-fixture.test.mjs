@@ -112,6 +112,38 @@ describe('Compose fixture characterization', () => {
     await assert.rejects(fs.access(path.join(appPath, 'app.json')), { code: 'ENOENT' });
   });
 
+  it('restores the original bytes of both manifests on rollback', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    const root = path.join(appPath, 'app.json');
+    const source = path.join(appPath, '.homeycompose', 'app.json');
+    const original = await fs.readFile(source);
+    await fs.writeFile(root, 'old output');
+
+    const manifest = await HomeyCompose.composeManifest(App, appPath);
+    assert.equal(await fs.readFile(root, 'utf8'), 'old output');
+    const { undo } = await new App(appPath).version('patch');
+    assert.deepEqual(JSON.parse(await fs.readFile(root, 'utf8')), {
+      ...manifest,
+      version: '1.0.1',
+    });
+
+    await undo();
+    assert.deepEqual(await fs.readFile(source), original);
+    assert.equal(await fs.readFile(root, 'utf8'), 'old output');
+  });
+
+  it('leaves a root manifest removed after a version bump absent on rollback', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    const root = path.join(appPath, 'app.json');
+    const { undo } = await new App(appPath).version('patch');
+    await fs.unlink(root);
+
+    await undo();
+
+    assert.equal(App.getComposeManifest({ appPath }).version, '1.0.0');
+    await assert.rejects(fs.access(root), { code: 'ENOENT' });
+  });
+
   it('leaves the original version untouched on a Compose error', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-compose-esm');
     const source = path.join(appPath, '.homeycompose', 'app.json');
@@ -158,7 +190,24 @@ describe('Compose fixture characterization', () => {
     assert.equal(translated.mock.calls[1].arguments[2], 'Localized fixture');
   });
 
-  it('stages the assembled manifest for TypeScript and restores it after a stale import', async (t) => {
+  it('restores formatting quietly when TypeScript reprints an imported manifest', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    const root = path.join(appPath, 'app.json');
+    const built = path.join(appPath, '.homeybuild', 'app.json');
+    const warning = t.mock.method(Log, 'warning', () => {});
+    t.mock.method(App, 'usesTypeScript', () => true);
+    t.mock.method(App, 'transpileToTypescript', async () => {
+      const imported = JSON.parse(await fs.readFile(root, 'utf8'));
+      await fs.writeFile(built, JSON.stringify(imported, null, 4));
+    });
+
+    await new App(appPath).build();
+
+    assert.deepEqual(await fs.readFile(built), await fs.readFile(root));
+    assert.equal(warning.mock.callCount(), 0);
+  });
+
+  it('refreshes both copies before TypeScript and restores changed build output', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-compose-esm');
     const app = new App(appPath);
     const root = path.join(appPath, 'app.json');
@@ -171,7 +220,8 @@ describe('Compose fixture characterization', () => {
     });
     t.mock.method(App, 'transpileToTypescript', async () => {
       assert.equal(JSON.parse(await fs.readFile(built, 'utf8')).version, '1.0.0');
-      await fs.copyFile(root, built);
+      assert.deepEqual(await fs.readFile(root), await fs.readFile(built));
+      await fs.writeFile(built, stale);
     });
 
     await app.build();
@@ -179,11 +229,30 @@ describe('Compose fixture characterization', () => {
 
     assert.equal(validated.version, '1.0.0');
     assert.equal(JSON.parse(await fs.readFile(built, 'utf8')).version, '1.0.0');
-    assert.equal(await fs.readFile(root, 'utf8'), stale);
+    assert.deepEqual(await fs.readFile(root), await fs.readFile(built));
     assert.match(warning.mock.calls[0].arguments[0], /build.*app\.json.*Compose/);
   });
 
   for (const link of ['link', 'symlink']) {
+    it(`never writes through a root ${link} to the Compose source`, async (t) => {
+      if (link === 'symlink' && process.platform === 'win32') {
+        return t.skip('Creating symbolic links can require elevation on Windows');
+      }
+
+      const appPath = await copyFixtureApp(t, 'node-compose-esm');
+      const root = path.join(appPath, 'app.json');
+      const source = path.join(appPath, '.homeycompose', 'app.json');
+      const original = await fs.readFile(source);
+      await fs.unlink(root);
+      await fs[link](source, root);
+
+      await new App(appPath).build();
+
+      assert.deepEqual(await fs.readFile(source), original);
+      const built = App.getManifest({ appPath: path.join(appPath, '.homeybuild') });
+      assert.equal(built.drivers[0].id, 'fixture');
+    });
+
     it(`replaces a TypeScript output ${link} without writing through it`, async (t) => {
       if (link === 'symlink' && process.platform === 'win32') {
         return t.skip('Creating symbolic links can require elevation on Windows');
