@@ -67,9 +67,18 @@ async function projectGuidance(appPath) {
   const cli = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'));
   details.push(`CLI ${cli.version}`);
 
+  const hasGeneratedManifest = isCompose && Boolean(HomeyCompose.getGeneratedManifestPath(appPath));
   const lines = [`# ${identity.join(' ') || 'Homey app'}`, '', details.join(' · '), ''];
+
   if (isCompose) {
     lines.push('- Edit `.homeycompose/app.json`. Builds write `.homeybuild/app.json`.');
+
+    if (hasGeneratedManifest) {
+      lines.push(
+        '- Validation and builds overwrite the root `app.json`.',
+        '  Move manual edits into the Compose sources first.',
+      );
+    }
   } else if (hasComposeFolder) {
     lines.push(
       '- **Warning** — `.homeycompose/app.json` is missing. Edit the root `app.json`.',
@@ -98,25 +107,32 @@ async function projectGuidance(appPath) {
 
   lines.push(
     '',
-    '## Development',
+    '## From the app root',
     '',
     '- `homey app manifest --json` shows the assembled manifest without writing files.',
     '- `homey app validate --level debug` checks your changes.',
+  );
+
+  const validationWorkflow = '.github/workflows/homey-app-validate.yml';
+  if (existsSync(path.join(appPath, validationWorkflow))) {
+    lines.push(`- Check \`${validationWorkflow}\` for the validation level used by CI.`);
+  }
+
+  lines.push(
     '- `homey app run` tests the app on the selected Homey.',
     '- `homey app --help` lists app commands.',
   );
 
-  if (isCompose && HomeyCompose.getGeneratedManifestPath(appPath)) {
+  if (hasGeneratedManifest) {
     lines.push(
       '',
       '## Optional migration — delete the root `app.json`',
       '',
-      'The CLI overwrites this generated copy while it exists.',
+      'You can stop generating this file by deleting it.',
       '',
-      '1. Move any manual edits into the Compose sources.',
-      '2. Check that imports, scripts and CI work without the file.',
-      '3. Use CLI 4.10.0 or later locally and in CI.',
-      '4. Delete the root `app.json` and commit the removal if tracked.',
+      '1. Check that imports, scripts and CI work without it.',
+      '2. Use CLI 4.10.0 or later locally and in CI.',
+      '3. Delete `app.json` and commit the removal if tracked.',
       '',
       'To restore it, create an empty root `app.json` and run `homey app build`.',
     );
