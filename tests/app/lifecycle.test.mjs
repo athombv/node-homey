@@ -7,9 +7,16 @@ import fse from 'fs-extra';
 
 import App from '../../lib/App.js';
 import AppPython from '../../lib/AppPython.js';
+import NpmCommands from '../../lib/NpmCommands.js';
 import { copyFixtureApp, createManifestApp, extractArchive, listTree } from './helpers.mjs';
 
 describe('app build and validation characterization', () => {
+  it('omits the working directory when npm lists no dependencies for a different app path', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    const dependencies = await NpmCommands.getProductionDependencies({ appPath });
+    assert.deepEqual(dependencies, []);
+  });
+
   it('preprocesses a Node.js app into an isolated build tree', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
     const app = new App(appPath);

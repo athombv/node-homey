@@ -61,6 +61,42 @@ test('eligible stable releases require successful validation before publishing',
   }
 });
 
+test('verification identifies the exact alpha upload even if the Git tag push fails', () => {
+  const { alpha, availability } = release;
+  assert.equal(
+    alpha.outputs.published_version,
+    "${{ steps.upload.outcome == 'success' && steps.release.outputs.version || '' }}",
+  );
+  const base = 'Verify the npm tag and download';
+  for (const [alphaVersion, promotedVersion, expectedName] of [
+    ['1.2.3-alpha.4', '', base + ' (v1.2.3-alpha.4)'],
+    ['1.2.3-alpha.5', '', base + ' (v1.2.3-alpha.5)'],
+    ['', '1.2.3-beta.1', base],
+    ['', '1.2.3', base],
+  ]) {
+    const needs = {
+      alpha: {
+        result: alphaVersion ? 'failure' : 'skipped',
+        outputs: { published_version: alphaVersion },
+      },
+      publish: {
+        result: promotedVersion ? 'success' : 'skipped',
+        outputs: { published_version: promotedVersion },
+      },
+    };
+    assert.equal(enabled(availability, { needs }), true);
+    const name = availability.name.replace(/\$\{\{(.+?)\}\}/g, (_, expression) => {
+      return runInNewContext(expression, {
+        needs,
+        format(pattern, value) {
+          return pattern.replace('{0}', value);
+        },
+      });
+    });
+    assert.equal(name, expectedName);
+  }
+});
+
 test('one platform run announces only a verified production release', () => {
   const { community } = release;
   assertDispatch(community, 'release', 'v${{ needs.availability.outputs.version }}');
@@ -84,41 +120,68 @@ test('one platform run announces only a verified production release', () => {
   }
 });
 
-test('manual previews cannot dispatch release delivery or intercept internal Slack', () => {
+test('manual previews and resends have separate guards from automatic delivery', () => {
   assertDispatch(manual.community, '${{ inputs.operation }}', '${{ inputs.release_tag }}');
+  assertDispatch(manual.notify, '${{ inputs.operation }}', '${{ inputs.release_tag }}');
   const previews = ['preview', 'community-preview', 'discord-preview', 'forum-preview'];
-  for (const operation of [...previews, 'slack-preview', 'slack-resend', 'release', 'validate']) {
+  const internal = ['slack-preview', 'slack-resend'];
+  for (const operation of [
+    ...previews,
+    ...internal,
+    'release',
+    'validate',
+    'deployment',
+    'slack-release',
+  ]) {
     const context = { github: { ref: 'refs/heads/develop' }, inputs: { operation } };
     assert.equal(enabled(manual.community, context), previews.includes(operation));
-    assert.equal(enabled(manual.notify, context), operation.startsWith('slack-'));
+    assert.equal(enabled(manual.notify, context), internal.includes(operation));
+    context.github.ref = 'refs/heads/production';
+    assert.equal(enabled(manual.notify, context), false);
   }
 });
 
-test('a partial delivery links to the platform run and shows both outcomes', (t) => {
+test('only verified releases trigger internal notifications and dashboard refreshes', () => {
+  const tag = 'v${{ needs.availability.outputs.version }}';
+  assertDispatch(release.deployment, 'deployment', tag);
+  assertDispatch(release.announcement, 'slack-release', tag);
+  assertDispatch(release.dashboard, 'dashboard', tag);
+  assertDispatch(jobs('platform-refresh').dispatch, 'dashboard', "${{ inputs.version || '' }}");
+  for (const result of ['success', 'failure', 'skipped']) {
+    const context = {
+      github: { ref: 'refs/heads/testing' },
+      needs: { availability: { result }, publish: { outputs: { announce: 'false' } } },
+    };
+    assert.equal(enabled(release.deployment, context), result === 'success');
+    assert.equal(enabled(release.dashboard, context), result === 'success');
+    assert.equal(enabled(release.announcement, context), false);
+    context.needs.publish.outputs.announce = 'true';
+    assert.equal(enabled(release.announcement, context), result === 'success');
+  }
+});
+
+test('release summary links each dispatch without relying on private job names', (t) => {
   const { env, run } = release.report.steps[0];
-  assert.equal(env.COMMUNITY_RUN, '${{ needs.community.outputs.run_id }}');
-  assert.equal(env.SLACK, '${{ needs.community.outputs.slack || needs.community.result }}');
-  assert.equal(env.DISCORD, '${{ needs.community.outputs.discord || needs.community.result }}');
   const directory = mkdtempSync(join(tmpdir(), 'notification-report-'));
   t.after(() => {
     rmSync(directory, { recursive: true, force: true });
   });
   const summary = join(directory, 'summary');
-  execFileSync('bash', ['-ec', run], {
-    env: {
-      GITHUB_STEP_SUMMARY: summary,
-      COMMUNITY_RUN: '987',
-      COMMUNITY: 'failure',
-      SLACK: '#release-test success',
-      DISCORD: '#release-test failure',
-    },
-  });
+  const inputs = { GITHUB_STEP_SUMMARY: summary };
+  const links = [];
+  for (const job of ['community', 'deployment', 'announcement', 'dashboard']) {
+    const key = job.toUpperCase();
+    const id = String(987 + links.length);
+    assert.equal(env[key + '_RUN'], `\${{ needs.${job}.outputs.run_id }}`);
+    inputs[key + '_RUN'] = id;
+    inputs[key] = job === 'community' ? 'failure' : 'success';
+    links.push(
+      `[${inputs[key]}](https://github.com/athombv/homey-developer-platform/actions/runs/${id})`,
+    );
+  }
+  execFileSync('bash', ['-ec', run], { env: inputs });
   const report = readFileSync(summary, 'utf8');
-  assert.ok(
-    report.includes(
-      '[failure](https://github.com/athombv/homey-developer-platform/actions/runs/987)',
-    ),
-  );
-  assert.ok(report.includes('| Homey Community Slack | #release-test success |'));
-  assert.ok(report.includes('| Homey Community Discord | #release-test failure |'));
+  for (const link of links) {
+    assert.ok(report.includes(link), link);
+  }
 });

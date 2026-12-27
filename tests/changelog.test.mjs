@@ -13,7 +13,7 @@ import {
   proposedNotes,
   releaseRange,
 } from '../scripts/changelog.mjs';
-import { announcePromotion, reviewedRelease } from '../.github/slack/announcement.mjs';
+import { announcePromotion, reviewedRelease } from '../scripts/announcement-eligibility.mjs';
 
 function history(t) {
   const cwd = mkdtempSync(join(tmpdir(), 'homey-changelog-'));
@@ -185,7 +185,48 @@ test('AI output must be a single list of changelog bullets', () => {
   }
 });
 
-test('automatic Slack delivery requires published notes for the exact tag and channel', () => {
+test('promotion reports only eligible announcements and stops on a draft', (t) => {
+  const { cwd, tag } = history(t);
+  const script = fileURLToPath(new URL('../scripts/announcement-eligibility.mjs', import.meta.url));
+  const env = {
+    PATH: `${cwd}:${process.env.PATH}`,
+    GITHUB_REF_NAME: 'testing',
+    GITHUB_REPOSITORY: 'owner/repo',
+    GITHUB_OUTPUT: join(cwd, 'outputs'),
+  };
+  writeFileSync(
+    join(cwd, 'gh'),
+    `#!/bin/sh
+[ "$1 $2 $3 $4 $5" = "release view v1.0.1-beta.1 --repo owner/repo" ] || exit 1
+echo "$RELEASE"
+`,
+    { mode: 0o755 },
+  );
+
+  tag('1.0.1-beta.0');
+  execFileSync(process.execPath, [script], { cwd, env });
+  assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'announce=false\n');
+
+  tag('1.0.1-beta.1', '--message', 'Announce-Beta: true');
+  const release = {
+    tagName: 'v1.0.1-beta.1',
+    isDraft: true,
+    isPrerelease: true,
+    publishedAt: null,
+    body: 'Notes',
+  };
+  env.RELEASE = JSON.stringify(release);
+  assert.throws(() => {
+    execFileSync(process.execPath, [script], { cwd, env, stdio: 'pipe' });
+  }, /published beta/);
+  assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'announce=false\n');
+
+  env.RELEASE = JSON.stringify({ ...release, isDraft: false, publishedAt: 'today' });
+  execFileSync(process.execPath, [script], { cwd, env });
+  assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'announce=false\nannounce=true\n');
+});
+
+test('announced promotions require published notes for the exact tag and channel', () => {
   const tag = 'v1.0.0';
   const release = {
     tagName: tag,

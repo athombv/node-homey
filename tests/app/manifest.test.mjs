@@ -9,6 +9,21 @@ import AppPython from '../../lib/AppPython.js';
 import { copyFixtureApp, createManifestApp } from './helpers.mjs';
 
 describe('app manifest characterization', () => {
+  for (const fixture of ['node-basic', 'node-compose-esm']) {
+    it(`versions and restores a UTF-8 BOM manifest in ${fixture}`, async (t) => {
+      const appPath = await copyFixtureApp(t, fixture);
+      const { manifestPath, manifest } = App.getSourceManifest({ appPath });
+      const original = Buffer.from(`\uFEFF${JSON.stringify(manifest)}\n`);
+      await fs.writeFile(manifestPath, original);
+
+      const { undo } = await new App(appPath).version('patch');
+      assert.equal(App.getSourceManifest({ appPath }).manifest.version, '1.0.1');
+
+      await undo();
+      assert.deepEqual(await fs.readFile(manifestPath), original);
+    });
+  }
+
   it('loads the required manifest fields', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-basic');
     const manifest = App.getManifest({ appPath });
@@ -29,6 +44,47 @@ describe('app manifest characterization', () => {
     const appPath = await copyFixtureApp(t, 'python-basic');
 
     assert.ok(AppFactory.getAppInstance(appPath) instanceof AppPython);
+  });
+
+  it('selects Python from Compose without creating or changing root output', async (t) => {
+    const appPath = await copyFixtureApp(t, 'python-basic');
+    const rootPath = path.join(appPath, 'app.json');
+    const composePath = path.join(appPath, '.homeycompose');
+    await fs.mkdir(composePath);
+    await fs.rename(rootPath, path.join(composePath, 'app.json'));
+
+    assert.ok(AppFactory.getAppInstance(appPath) instanceof AppPython);
+    await assert.rejects(fs.access(rootPath), { code: 'ENOENT' });
+
+    const stale = JSON.stringify({ ...App.getComposeManifest({ appPath }), runtime: 'nodejs' });
+    await fs.writeFile(rootPath, stale);
+    assert.ok(AppFactory.getAppInstance(appPath) instanceof AppPython);
+    assert.strictEqual(await fs.readFile(rootPath, 'utf8'), stale);
+  });
+
+  it('uses the root manifest for a legacy Compose directory without app.json', async (t) => {
+    const appPath = await copyFixtureApp(t, 'python-basic');
+    await fs.mkdir(path.join(appPath, '.homeycompose'));
+
+    assert.ok(AppFactory.getAppInstance(appPath) instanceof AppPython);
+  });
+
+  it('reports an invalid Compose source even when the generated manifest is valid', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    const sourcePath = path.join(appPath, '.homeycompose', 'app.json');
+    const manifest = App.getComposeManifest({ appPath });
+
+    for (const source of ['{', '{}']) {
+      await fs.writeFile(sourcePath, source);
+      assert.throws(() => {
+        return AppFactory.getAppInstance(appPath);
+      }, /\.homeycompose/);
+    }
+
+    await fs.writeFile(sourcePath, JSON.stringify({ ...manifest, runtime: 'ruby' }));
+    assert.throws(() => {
+      return AppFactory.getAppInstance(appPath);
+    }, /runtime.*must be one of/);
   });
 
   it('rejects an unsupported runtime', async (t) => {

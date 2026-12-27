@@ -42,10 +42,8 @@ export const handler = async (yargs) => {
       model: yargs.model,
       file: yargs.file,
     });
-    await app.preprocess({
+    await app.validateProject({
       copyAppProductionDependencies: false,
-    });
-    await app.validate({
       level: yargs.level,
     });
 

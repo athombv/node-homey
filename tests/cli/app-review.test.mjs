@@ -2,7 +2,16 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { appendFile, chmod, copyFile, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import {
+  appendFile,
+  chmod,
+  copyFile,
+  mkdir,
+  readFile,
+  symlink,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -25,6 +34,19 @@ async function setupReview(t) {
 
 function setupCodexReview(t, config) {
   return setupLocalReview(t, 'codex', config);
+}
+
+async function readSubmittedManifest(transcript) {
+  const capture = await readFile(transcript, 'utf8');
+  const turn = JSON.parse(capture.trim().split('\n').at(-1));
+  const source = turn.params.input
+    .map((block) => {
+      return block.text;
+    })
+    .join('\n');
+  const matches = [...source.matchAll(/^## app\.json\n```json\n([\s\S]*?)\n```/gm)];
+  assert.equal(matches.length, 1);
+  return matches[0][1];
 }
 
 async function setupLocalReview(t, cli, config = {}) {
@@ -405,6 +427,58 @@ describe('homey app review', () => {
         );
       },
     );
+  }
+
+  it('reviews the original app.json bytes for apps without Compose', async (t) => {
+    const { run, transcript, appPath } = await setupCodexReview(t);
+    const root = path.join(appPath, 'app.json');
+    const compact = JSON.stringify(JSON.parse(await readFile(root, 'utf8')));
+    await writeFile(root, compact);
+
+    const result = run(['--auth', 'codex', '--json']);
+
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(await readSubmittedManifest(transcript), compact);
+  });
+
+  it('keeps symlinked app.json files out of plain app reviews', async (t) => {
+    if (process.platform === 'win32') {
+      return t.skip('Creating symbolic links can require elevation on Windows');
+    }
+
+    const { run, transcript, appPath, homeyHome } = await setupCodexReview(t);
+    const root = path.join(appPath, 'app.json');
+    const external = path.join(homeyHome, 'external.json');
+    await copyFile(root, external);
+    await unlink(root);
+    await symlink(external, root);
+
+    const result = run(['--auth', 'codex', '--json']);
+
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.doesNotMatch(await readFile(transcript, 'utf8'), /## app\.json/);
+  });
+
+  for (const project of ['Compose', 'legacy Compose']) {
+    it(`reviews the assembled app.json for a ${project} app`, async (t) => {
+      const { run, transcript, appPath } = await setupCodexReview(t);
+      const root = path.join(appPath, 'app.json');
+      const compose = path.join(appPath, '.homeycompose');
+      const actions = path.join(compose, 'flow', 'actions');
+      await mkdir(actions, { recursive: true });
+      await writeFile(path.join(actions, 'fixture.json'), '{"title":{"en":"Run fixture"}}');
+      if (project === 'Compose') {
+        await copyFile(root, path.join(compose, 'app.json'));
+        await writeFile(root, '{"name":"Stale"}');
+      }
+
+      const result = run(['--auth', 'codex', '--json']);
+
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      const submitted = JSON.parse(await readSubmittedManifest(transcript));
+      assert.equal(submitted.id, 'com.test.node-basic');
+      assert.equal(submitted.flow.actions[0].id, 'fixture');
+    });
   }
 
   it('omits ignored images from the Codex request and previews only selected image paths', async (t) => {

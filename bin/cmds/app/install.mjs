@@ -14,6 +14,7 @@ export const builder = (yargs) => {
       alias: 's',
       type: 'boolean',
       default: false,
+      desc: 'Reuse a complete Node.js build from .homeybuild/ and validate it again. Python apps always rebuild.',
     });
 };
 export const handler = async (yargs) => {

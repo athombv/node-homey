@@ -1,0 +1,25 @@
+# Homey App Development
+
+This project is a Homey app built with the Homey Apps SDK.
+
+## Homey CLI
+
+Run Homey commands from the project root.
+
+- Run `homey app guide` for guidance specific to this project and the installed CLI.
+- Use `homey app --help` to discover commands and `homey app <command> --help`
+  to inspect their options.
+- Prefer the CLI's built-in commands for creating, building and validating app components.
+
+## Development workflow
+
+- Follow existing project conventions.
+- Run `homey app validate --level debug` after changing the app.
+- Before publishing, run `homey app validate --level publish` and check whether
+  the project's release workflow requires stricter validation.
+
+## Documentation
+
+- [Homey Apps documentation](https://apps.developer.homey.app)
+- [Homey Apps SDK reference]({{sdkReference}})
+- [Homey CLI](https://github.com/athombv/node-homey)

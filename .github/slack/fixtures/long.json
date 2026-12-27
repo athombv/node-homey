@@ -1,8 +1,0 @@
-{
-  "tagName": "v4.6.4",
-  "url": "https://github.com/athombv/node-homey/releases/tag/v4.6.4",
-  "author": {
-    "login": "homey-bot"
-  },
-  "body": "## What's Changed\n* perf(cli): Probe USB Homey candidates in parallel by @RobinBol in https://github.com/athombv/node-homey/pull/674\n* feat: allow $extends for settings in Zigbee sub devices / Z-Wave multichannel nodes by @bobvandevijver in https://github.com/athombv/node-homey/pull/703\n* chore: update homey-lib to 2.54.0 (adds `energy.excludedByDefault` to the driver manifest schema) in https://github.com/athombv/node-homey/pull/702\n\n\n**Full Changelog**: https://github.com/athombv/node-homey/compare/v4.6.3...v4.6.4\n"
-}
