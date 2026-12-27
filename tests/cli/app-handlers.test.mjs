@@ -71,7 +71,7 @@ describe('CLI app handler characterization', () => {
         level: 'verified',
       },
     ]);
-    assert.deepStrictEqual(exits, [0]);
+    assert.deepStrictEqual(exits, []);
   });
 
   it('forwards every run option without forcing an exit on success', async (t) => {
