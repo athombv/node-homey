@@ -74,7 +74,7 @@ async function projectGuidance(appPath) {
   if (runtime === 'nodejs') {
     lines.push(
       '- `homey app run --skip-build` and `homey app install --skip-build` reuse a complete build.',
-      '  Run `homey app build` again after validation or to pick up source changes.',
+      '  Validation preserves that build. Rebuild to pick up source changes.',
     );
   }
 
@@ -124,6 +124,7 @@ export const handler = async ({ path: appPath }) => {
       '',
       '## Working from the app root',
       '',
+      '- Inspect the current manifest with `homey app manifest --json` without building or writing files.',
       '- Run `homey app validate --level debug` after edits.',
       '- Use `homey app build` to prepare the app. Treat `.homeybuild/` as generated output.',
       '- Use `homey app run` to test on the selected Homey.',

@@ -304,12 +304,17 @@ describe('Python app run characterization', () => {
     await fs.mkdir(app._homeyBuildPath);
     await fs.copyFile(path.join(appPath, 'app.json'), path.join(app._homeyBuildPath, 'app.json'));
     t.mock.method(app, 'validate', async () => {});
-    await app.buildForLocalRunner({
-      skipBuild: true,
-      findLinks: '/wheels',
-      dockerSocketPath: '/tmp/docker.sock',
-    });
+    const runnerPath = path.join(appPath, '.runner');
+    const manifest = await app.buildForLocalRunner(
+      {
+        skipBuild: true,
+        findLinks: '/wheels',
+        dockerSocketPath: '/tmp/docker.sock',
+      },
+      runnerPath,
+    );
 
+    assert.deepStrictEqual(App.getManifest({ appPath: runnerPath }), manifest);
     assert.deepStrictEqual(calls, [
       {
         platforms: [AppPython.getLocalPlatform()],

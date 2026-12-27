@@ -38,6 +38,66 @@ function runApp(t, appPath, args, env = {}) {
 }
 
 describe('app command JSON output', () => {
+  it('prints the assembled manifest without creating root output or replacing a build', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    const root = path.join(appPath, 'app.json');
+    const build = path.join(appPath, '.homeybuild');
+    await fs.unlink(root);
+    await fs.mkdir(build);
+    await fs.writeFile(path.join(build, 'app.json'), 'previous build');
+
+    const result = runApp(t, appPath, ['manifest', '--json']);
+
+    assert.equal(result.status, 0, result.stderr);
+    const manifest = JSON.parse(result.stdout);
+    assert.equal(manifest.id, 'com.test.node-compose-esm');
+    assert.equal(manifest.drivers[0].name.nl, 'Fixture-apparaat');
+    assert.equal(manifest.flow.actions[0].id, 'set_fixture');
+    assert.equal(result.stderr, '');
+    await assert.rejects(fs.access(root), { code: 'ENOENT' });
+    assert.equal(await fs.readFile(path.join(build, 'app.json'), 'utf8'), 'previous build');
+  });
+
+  it('uses the Python runtime even when project tooling uses ES modules', async (t) => {
+    const appPath = await copyFixtureApp(t, 'python-basic');
+    await fs.mkdir(path.join(appPath, '.homeycompose'));
+    await fs.rename(
+      path.join(appPath, 'app.json'),
+      path.join(appPath, '.homeycompose', 'app.json'),
+    );
+    await fs.writeFile(path.join(appPath, 'package.json'), '{"type":"module"}');
+
+    const result = runApp(t, appPath, ['manifest', '--json']);
+
+    assert.equal(result.status, 0, result.stderr);
+    const manifest = JSON.parse(result.stdout);
+    assert.equal(manifest.runtime, 'python');
+    assert.equal(manifest.esm, undefined);
+  });
+
+  it('prints a plain app manifest with or without --json', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+    const expected = JSON.parse(await fs.readFile(path.join(appPath, 'app.json'), 'utf8'));
+
+    for (const args of [['manifest'], ['manifest', '--json']]) {
+      const result = runApp(t, appPath, args, { HOMEY_SKIP_STARTUP_NOTIFIERS: '1' });
+
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), expected);
+    }
+  });
+
+  it('reports a Compose error instead of returning stale root output', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    const driver = path.join(appPath, 'drivers', 'fixture', 'driver.compose.json');
+    await fs.writeFile(driver, '{');
+
+    const result = runApp(t, appPath, ['manifest', '--json']);
+
+    assert.equal(result.status, 1);
+    assert.match(JSON.parse(result.stdout).error, /driver\.compose\.json/);
+  });
+
   it('reports the actual Compose version change and keeps progress off stdout', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-compose-esm');
     const source = path.join(appPath, '.homeycompose', 'app.json');

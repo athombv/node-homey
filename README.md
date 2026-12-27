@@ -41,6 +41,12 @@ or set `HOMEY_USB=1` for your shell session. Use `--no-usb` to override it.
 
 ## App manifests
 
+Use `homey app manifest --json` to inspect the assembled manifest from the current
+project sources, including drivers, Flow cards and translations. This command
+doesn't write files, compile code, copy dependencies or validate the app.
+It works without an existing build. For example, list the driver IDs with
+`homey app manifest --json | jq -r '.drivers[]?.id'`.
+
 When `.homeycompose/app.json` exists, the CLI reads it to select the runtime.
 `homey app build`, `homey app validate` and `homey app run` generate the root
 `app.json` from Compose sources, even if the previous output is missing or invalid.
@@ -60,15 +66,30 @@ Commands take an exclusive lock while preparing, validating and packing the buil
 If another command is using `.homeybuild/`, retry once it finishes. Publishing
 uploads the archive packed during validation, even if you rebuild during the upload.
 
+Each local Docker run takes a private copy of the validated app before releasing
+the lock. The CLI uses the system temporary directory or, if that directory is
+inside the app, the project's parent directory. Rebuilding the project won't
+change a running app. Restart it to pick up a new build. Live widget previews
+and modules linked with `--link-modules` still use their original paths.
+The CLI removes the copy when the session ends.
+
 The CLI writes `.homeybuild/.homey-build-complete` after preparing production
 dependencies, compiling TypeScript when needed and passing validation. On reuse,
 it checks for this marker, compares the built app ID with the project's editable
 manifest and validates the build again. If you edit or delete files inside
 `.homeybuild/`, rebuild to restore them.
 
-Run `homey app build` again after upgrading from a CLI without this marker or
-after `app validate`, `app review` or `app translate` replaces the build with
-output that omits production dependencies.
+Rebuild once after upgrading from a CLI without this marker. `app validate`,
+`app review` and `app translate` check the current project and preserve any
+existing build. They do not update the files reused by `--skip-build`.
+
+For JavaScript and Python, validation uses a temporary directory outside the app
+and leaves `.homeybuild/` in place. If the system temp directory is inside the app,
+the CLI uses the app’s parent directory. TypeScript build scripts require `.homeybuild/`, so the
+CLI temporarily saves the previous build in `.homeybuild-validation/.homeybuild/`.
+If you press Ctrl+C, the CLI waits for the script to stop and restores the build.
+After a forced shutdown, check `.homeybuild-validation/` for the saved build and
+move that directory aside before retrying.
 
 ## Reviewing an app
 

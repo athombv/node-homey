@@ -44,13 +44,13 @@ describe('CLI app handler characterization', () => {
     assert.deepStrictEqual(exits, [0]);
   });
 
-  it('preprocesses and forwards the validation level', async (t) => {
+  it('validates the project with the requested level', async (t) => {
     const calls = [];
     const exits = captureExit(t);
 
     t.mock.method(AppFactory, 'getAppInstance', () => {
       return {
-        async prepareBuild(options) {
+        async validateProject(options) {
           calls.push(options);
         },
       };

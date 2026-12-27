@@ -24,6 +24,38 @@ describe('CLI app lifecycle fixtures', () => {
     );
   });
 
+  it('checks TypeScript configuration in the app selected with --path', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+    const homeyHome = createIsolatedHomeyHome();
+    t.after(() => {
+      removeHomeyHome(homeyHome);
+    });
+
+    await fs.writeFile(
+      path.join(appPath, 'package.json'),
+      JSON.stringify({ devDependencies: { typescript: '*' }, scripts: { build: 'node -v' } }),
+    );
+    await fs.writeFile(
+      path.join(appPath, 'tsconfig.json'),
+      JSON.stringify({ compilerOptions: { outDir: './.homeybuild' } }),
+    );
+    // Keep the configuration lookup local and avoid downloading a compiler.
+    if (process.platform === 'win32') {
+      await fs.writeFile(path.join(homeyHome, 'npx.cmd'), '@type tsconfig.json\r\n');
+    } else {
+      await fs.writeFile(path.join(homeyHome, 'npx'), '#!/bin/sh\ncat tsconfig.json\n', {
+        mode: 0o755,
+      });
+    }
+
+    const result = runHomey(['app', 'validate', '--path', appPath, '--level', 'debug'], homeyHome, {
+      env: { PATH: `${homeyHome}${path.delimiter}${process.env.PATH}`, npm_config_offline: 'true' },
+    });
+
+    assertSuccess(result, 'homey app validate --path');
+    assert.match(result.stdout, /Typescript compilation successful/);
+  });
+
   it('validates a Compose ESM app without a generated manifest', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-compose-esm');
     await fs.unlink(path.join(appPath, 'app.json'));
@@ -43,8 +75,7 @@ describe('CLI app lifecycle fixtures', () => {
     assert.strictEqual(manifest.esm, true);
     assert.strictEqual(manifest.drivers[0].id, 'fixture');
     assert.strictEqual(manifest.flow.actions[0].id, 'set_fixture');
-    const packaged = await fs.readFile(path.join(appPath, '.homeybuild', 'app.json'), 'utf8');
-    assert.deepStrictEqual(JSON.parse(packaged), manifest);
+    await assert.rejects(fs.access(path.join(appPath, '.homeybuild')), { code: 'ENOENT' });
   });
 
   it('builds over malformed output when Compose supplies the app name through locales', async (t) => {
