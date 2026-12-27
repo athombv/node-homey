@@ -26,9 +26,12 @@ export const builder = (yargs) => {
     })
     .example('$0 app validate --level debug', 'Check local changes')
     .example('$0 app validate', 'Check before publishing')
-    .example('$0 app validate --level verified --json', 'Verified app CI check')
+    .example('$0 app validate -l verified --json', 'Verified app CI check')
     .epilog(
-      'Validation preserves .homeybuild/ and may update the root app.json, locales and driver views. TypeScript apps run their build script. Python dependencies may require Docker. With --json, read valid, level and errors from stdout. A failed check exits with status 1.',
+      [
+        'Validation preserves .homeybuild/ and may update the root app.json, locales and driver views. TypeScript apps run their build script. Python dependencies may require Docker.',
+        'With --json, stdout contains valid, level and errors. A failed check exits with status 1. Each path refers to the assembled manifest. When known, sourceFile and sourcePath identify the editable field.',
+      ].join('\n\n'),
     );
 };
 

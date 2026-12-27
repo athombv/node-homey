@@ -69,7 +69,13 @@ describe('app command JSON output', () => {
     assert.match(report.errors[0].code, /^[A-Z_]+$/);
   });
 
-  for (const sourceFile of ['.homeycompose/app.json', 'drivers/fixture/driver.compose.json']) {
+  for (const sourceFile of [
+    '.homeycompose/app.json',
+    'drivers/fixture/driver.compose.json',
+    'drivers/fixture/driver.settings.compose.json',
+    'drivers/fixture/driver.flow.compose.json',
+    'drivers/fixture/driver.firmware.compose.json',
+  ]) {
     it(`identifies malformed ${sourceFile} before validation`, async (t) => {
       const appPath = await copyFixtureApp(t, 'node-compose-esm');
       await fs.writeFile(path.join(appPath, sourceFile), '{');
@@ -99,7 +105,7 @@ describe('app command JSON output', () => {
     assert.equal(result.stderr, '');
   });
 
-  it('reports the failing capability even when the validator supplies only a message', async (t) => {
+  it('reports both manifest and source paths for an invalid capability', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-compose-esm');
     const sourceFile = 'drivers/fixture/driver.compose.json';
     const file = path.join(appPath, sourceFile);
@@ -113,11 +119,66 @@ describe('app command JSON output', () => {
     const { errors } = JSON.parse(result.stdout);
     assert.equal(errors.length, 1);
     assert.match(errors[0].message, /invalid_test/);
-    if (errors[0].code !== 'VALIDATION_FAILED') {
-      assert.equal(errors[0].code, 'INVALID_CAPABILITY');
-      assert.equal(errors[0].sourceFile, sourceFile);
-      assert.equal(errors[0].path, 'capabilities[1]');
+    assert.equal(errors[0].code, 'INVALID_CAPABILITY');
+    assert.equal(errors[0].path, 'drivers[0].capabilities[1]');
+    assert.equal(errors[0].sourceFile, sourceFile);
+    assert.equal(errors[0].sourcePath, 'capabilities[1]');
+  });
+
+  it('distinguishes unexpected keys on the same driver in both paths', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    const sourceFile = 'drivers/fixture/driver.compose.json';
+    const file = path.join(appPath, sourceFile);
+    const driver = JSON.parse(await fs.readFile(file, 'utf8'));
+    driver.images = { small: '/small.png', large: '/large.png', larg: 'typo', 'a.b': 'extra' };
+    await fs.writeFile(file, JSON.stringify(driver));
+
+    const result = runApp(t, appPath, ['validate', '--level', 'debug', '--json']);
+
+    assert.equal(result.status, 1, result.stderr);
+    const { errors } = JSON.parse(result.stdout);
+    assert.equal(errors.length, 2);
+    for (const [index, sourcePath] of ['images.larg', 'images["a.b"]'].entries()) {
+      assert.equal(errors[index].code, 'MANIFEST_SCHEMA');
+      assert.equal(errors[index].path, `drivers[0].${sourcePath}`);
+      assert.equal(errors[index].sourceFile, sourceFile);
+      assert.equal(errors[index].sourcePath, sourcePath);
     }
+  });
+
+  it('reports all missing discovery properties without preparing an incomplete app', async (t) => {
+    const appPath = await createManifestApp(t, { version: undefined, compatibility: undefined });
+
+    const result = runApp(t, appPath, ['validate', '--json']);
+
+    assert.equal(result.status, 1, result.stderr);
+    const { errors } = JSON.parse(result.stdout);
+    assert.deepEqual(
+      errors,
+      ['version', 'compatibility'].map((field) => {
+        return {
+          code: 'REQUIRED_PROPERTY',
+          message: `Missing required property '${field}'.`,
+          path: field,
+          sourceFile: 'app.json',
+          sourcePath: field,
+        };
+      }),
+    );
+    assert.equal(result.stderr, '');
+  });
+
+  it('never identifies a temporary manifest as editable', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+    await fs.appendFile(path.join(appPath, '.homeyignore'), '\n/app.json\n');
+
+    const result = runApp(t, appPath, ['validate', '--json']);
+
+    assert.equal(result.status, 1, result.stderr);
+    const [error] = JSON.parse(result.stdout).errors;
+    assert.match(error.message, /app\.json/);
+    assert.equal(error.sourceFile, undefined);
+    assert.equal(error.sourcePath, undefined);
   });
 
   it('prints the assembled manifest without creating root output or replacing a build', async (t) => {
