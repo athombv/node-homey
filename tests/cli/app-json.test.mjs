@@ -134,6 +134,40 @@ describe('app command JSON output', () => {
     assert.equal(changes['1.1.0'].en, 'New feature');
   });
 
+  for (const version of ['1.0.1-beta.0', '1.0.1-rc.1+build.2']) {
+    it(`rejects ${version} before updating Compose files or Git`, async (t) => {
+      const appPath = await copyFixtureApp(t, 'node-compose-esm');
+      const git = initGit(appPath);
+      const head = git('rev-parse', 'HEAD');
+
+      const result = runApp(t, appPath, [
+        'version',
+        version,
+        '--json',
+        '--commit',
+        '--changelog',
+        'Fix pairing',
+      ]);
+
+      assert.equal(result.status, 1);
+      assert.match(JSON.parse(result.stdout).error, /without a prerelease suffix/);
+      assert.equal(git('rev-parse', 'HEAD'), head);
+      assert.equal(git('status', '--porcelain'), '');
+      assert.equal(git('tag'), '');
+    });
+  }
+
+  it('keeps accepting release versions with build metadata and writes the normalized version', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+
+    const result = runApp(t, appPath, ['version', '1.0.1+build.2', '--json']);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).version, '1.0.1');
+    const manifest = JSON.parse(await fs.readFile(path.join(appPath, 'app.json'), 'utf8'));
+    assert.equal(manifest.version, '1.0.1');
+  });
+
   it('leaves the manifest and changelog untouched when a version cannot be incremented', async (t) => {
     const appPath = await createManifestApp(t, { version: 'bad' });
     const manifest = path.join(appPath, 'app.json');
