@@ -4,7 +4,7 @@ Run the review from the app directory. The CLI validates the app at the
 `publish` level before preparing an AI review against the Homey App Store
 guidelines. Only the official review checks for overlap with other store apps.
 
-## Preview what the provider will receive
+## Check which files the reviewer selects
 
 All review modes send the review prompt, selected source files, images and
 app-specific instructions to OpenAI or Anthropic. Check your organization's
@@ -15,10 +15,15 @@ a provider key or login.
 HOMEY_AI_REVIEW_DRY_RUN=1 homey app review --verbose
 ```
 
-The preview lists selected files and images. It reports skipped credential files
-and paths where it redacted values that look like secrets. Files excluded by
-`.gitignore` or `.homeyignore` are absent from the list. Both ignore files also
-apply to images, although required assets still need to pass validation.
+Check the selected files and images before sharing. The reviewer applies rules
+only from `.gitignore` and `.homeyignore` at the app root. It supports a subset
+of Git's pattern syntax. A nested `.gitignore` won't exclude files from review.
+Add exclusions at the app root and repeat the preview to verify them.
+
+The preview flags skipped credential files and files where the reviewer redacted
+potential secrets. A live review sends the paths of skipped credential files
+to the provider, even if an ignore rule matches them. Their contents are excluded.
+Ignore files themselves can also reveal paths when selected for review.
 
 The preview stops before calling the model and exits with code 1. Look for
 `HOMEY_AI_REVIEW_DRY_RUN is set` to distinguish a completed preview from a

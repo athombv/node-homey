@@ -13,8 +13,10 @@ npm install --global homey
 Run `homey app create` to start a new app. The CLI includes an `AGENTS.md` file
 for coding agents by default. Pass `--no-agents` to skip it.
 
-Enter the new app directory or open an existing project. Use the guide to find
-the editable manifest, then validate your changes.
+Enter the app directory. Install dependencies before validating an existing
+TypeScript project. Python apps may need Docker to prepare dependencies.
+
+Use the guide to find the editable manifest, then validate your changes.
 
 ```sh
 homey app guide
@@ -64,23 +66,17 @@ built files. Both run and install read the current `env.json`.
 
 ## Reviewing an app
 
-AI reviews send selected source files, images and review instructions to OpenAI
-or Anthropic. API charges, plan limits and any enabled usage credits apply.
-You can preview the selection without sending it to a model.
+AI reviews send selected source files, images and instructions to OpenAI or Anthropic.
+API charges, plan limits and usage credits may apply. Preview the selection first.
+The dry run skips the model call and intentionally exits with code 1.
 
 ```sh
 HOMEY_AI_REVIEW_DRY_RUN=1 homey app review --verbose
 ```
 
-The preview lists selected files and images, flags potential credentials and
-omits ignored filenames. It intentionally exits with code 1.
-
 Use `homey app review` for a first submission or `homey app review --type update`
-for an app already in the store. Updates have different permission checks.
-
-The default uses `OPENAI_API_KEY`. You can also use an Anthropic API key,
-`--auth codex` with ChatGPT or `--auth claude` with a Claude plan.
-See [app review setup and data handling](docs/app-review.md).
+for a published app. See [review setup and data handling](https://github.com/athombv/node-homey/blob/develop/docs/app-review.md)
+to choose a provider and check which files the reviewer includes.
 
 ## Publishing from CI
 
@@ -109,8 +105,11 @@ HOMEY_HEADLESS=1 homey app publish --json
 ```
 
 Both commands write JSON to stdout and progress to stderr. Check the exit status
-before using the result. A successful upload returns `id`, `version`, `buildId`
-and a Developer Tools `url`. You decide when to release the uploaded build.
+before parsing stdout. Command failures return `{"error":"…"}`, but argument
+errors can leave stdout empty and print usage to stderr.
+
+A successful upload returns `id`, `version`, `buildId` and a Developer Tools `url`.
+You decide when to release the uploaded build.
 
 ## Homey API
 
@@ -128,10 +127,11 @@ HTTP requests. The `--jq` option requires [jq](https://jqlang.org/) on your PATH
 
 Run the command for your shell **once in your terminal**, then restart the shell.
 
-- Bash — `homey completion >> ~/.bashrc`
+- Bash — `SHELL=/bin/bash homey completion >> ~/.bashrc`
 - Zsh — `SHELL=/bin/zsh homey completion >> ~/.zshrc`
 
 ## Contributing
 
-See [Contributing](CONTRIBUTING.md) to work on the CLI and run its tests.
-Maintainers can find release instructions in [Releasing](RELEASING.md).
+See the [contributor guide](https://github.com/athombv/node-homey/blob/develop/CONTRIBUTING.md)
+for local development and tests, or the [release guide](https://github.com/athombv/node-homey/blob/develop/RELEASING.md)
+for publishing the CLI.
