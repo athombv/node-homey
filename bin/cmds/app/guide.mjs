@@ -110,7 +110,7 @@ async function projectGuidance(appPath) {
     '## From the app root',
     '',
     '- `homey app manifest --json` shows the assembled manifest without writing files.',
-    '- `homey app validate --level debug` checks your changes.',
+    '- `homey app validate --level debug` checks your changes. Add `--json` for structured errors.',
   );
 
   const validationWorkflow = '.github/workflows/homey-app-validate.yml';

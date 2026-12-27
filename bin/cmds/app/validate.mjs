@@ -1,15 +1,18 @@
-import Log from '../../../lib/Log.js';
 import AppFactory from '../../../lib/AppFactory.js';
 import AppPython from '../../../lib/AppPython.js';
+import { withJsonOutput } from '../../../lib/CliOutput.mjs';
+import { applyJsonOutputOption } from '../../../lib/api/ApiCommandOptions.mjs';
+import { validationErrors } from '../../../lib/app/validationErrors.mjs';
 
 export const desc = 'Validate a Homey App';
 export const builder = (yargs) => {
-  return yargs
+  return applyJsonOutputOption(yargs)
     .option('level', {
       alias: 'l',
       default: 'publish',
       type: 'string',
-      description: 'Validation level. Can be: debug, publish, verified.',
+      description:
+        'Use debug during development, publish for the App Store or verified for verified apps.',
     })
     .option('docker-socket-path', {
       default: undefined,
@@ -20,20 +23,38 @@ export const builder = (yargs) => {
       default: undefined,
       type: 'string',
       desc: 'Additional location to search for candidate Python package distributions',
-    });
+    })
+    .example('$0 app validate --level debug', 'Check local changes')
+    .example('$0 app validate', 'Check before publishing')
+    .example('$0 app validate --level verified --json', 'Verified app CI check')
+    .epilog(
+      'Validation preserves .homeybuild/ and may update the root app.json, locales and driver views. TypeScript apps run their build script. Python dependencies may require Docker. With --json, read valid, level and errors from stdout. A failed check exits with status 1.',
+    );
 };
-export const handler = async (yargs) => {
+
+export const handler = withJsonOutput(async (argv) => {
+  const { level } = argv;
+
   try {
-    const app = AppFactory.getAppInstance(yargs.path);
+    if (!['debug', 'publish', 'verified'].includes(level)) {
+      throw new Error('Invalid validation level. Use debug, publish or verified.');
+    }
+
+    const app = AppFactory.getAppInstance(argv.path);
     await app.validateProject({
       copyAppProductionDependencies: app instanceof AppPython,
-      dockerSocketPath: yargs.dockerSocketPath,
-      findLinks: yargs.findLinks,
-      level: yargs.level,
+      dockerSocketPath: argv.dockerSocketPath,
+      findLinks: argv.findLinks,
+      level,
     });
-    process.exit(0);
-  } catch (err) {
-    Log.error(err);
-    process.exit(1);
+
+    return { valid: true, level, errors: [] };
+  } catch (error) {
+    if (!argv.json) {
+      throw error;
+    }
+
+    process.exitCode = 1;
+    return { valid: false, level, errors: validationErrors(error, argv.path) };
   }
-};
+});

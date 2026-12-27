@@ -38,6 +38,88 @@ function runApp(t, appPath, args, env = {}) {
 }
 
 describe('app command JSON output', () => {
+  it('validates current Compose sources without replacing the saved build', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    const root = path.join(appPath, 'app.json');
+    const build = path.join(appPath, '.homeybuild');
+    await fs.unlink(root);
+    await fs.mkdir(build);
+    await fs.writeFile(path.join(build, 'app.json'), 'previous build');
+
+    const result = runApp(t, appPath, ['validate', '--level', 'debug', '--json']);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { valid: true, level: 'debug', errors: [] });
+    assert.match(result.stderr, /Validating app/);
+    await assert.rejects(fs.access(root), { code: 'ENOENT' });
+    assert.equal(await fs.readFile(path.join(build, 'app.json'), 'utf8'), 'previous build');
+  });
+
+  it('returns a failure status and a JSON report for the default publish check', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+
+    const result = runApp(t, appPath, ['validate', '--json']);
+
+    assert.equal(result.status, 1, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.valid, false);
+    assert.equal(report.level, 'publish');
+    assert.equal(report.errors.length, 1);
+    assert.match(report.errors[0].message, /drivers.fixture.*images/);
+    assert.match(report.errors[0].code, /^[A-Z_]+$/);
+  });
+
+  for (const sourceFile of ['.homeycompose/app.json', 'drivers/fixture/driver.compose.json']) {
+    it(`identifies malformed ${sourceFile} before validation`, async (t) => {
+      const appPath = await copyFixtureApp(t, 'node-compose-esm');
+      await fs.writeFile(path.join(appPath, sourceFile), '{');
+
+      const result = runApp(t, appPath, ['validate', '--level', 'verified', '--json']);
+
+      assert.equal(result.status, 1, result.stderr);
+      const report = JSON.parse(result.stdout);
+      assert.equal(report.valid, false);
+      assert.equal(report.level, 'verified');
+      assert.equal(report.errors[0].sourceFile, sourceFile);
+      assert.equal(report.errors[0].code, 'INVALID_MANIFEST');
+    });
+  }
+
+  it('rejects invalid levels before preparing the app', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    const root = path.join(appPath, 'app.json');
+    await fs.unlink(root);
+
+    const result = runApp(t, appPath, ['validate', '--json', '--level', 'preview']);
+
+    assert.equal(result.status, 1, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.valid, false);
+    assert.match(report.errors[0].message, /debug, publish or verified/);
+    assert.equal(result.stderr, '');
+  });
+
+  it('reports the failing capability even when the validator supplies only a message', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-compose-esm');
+    const sourceFile = 'drivers/fixture/driver.compose.json';
+    const file = path.join(appPath, sourceFile);
+    const driver = JSON.parse(await fs.readFile(file, 'utf8'));
+    driver.capabilities.push('invalid_test');
+    await fs.writeFile(file, JSON.stringify(driver));
+
+    const result = runApp(t, appPath, ['validate', '--level', 'debug', '--json']);
+
+    assert.equal(result.status, 1, result.stderr);
+    const { errors } = JSON.parse(result.stdout);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0].message, /invalid_test/);
+    if (errors[0].code !== 'VALIDATION_FAILED') {
+      assert.equal(errors[0].code, 'INVALID_CAPABILITY');
+      assert.equal(errors[0].sourceFile, sourceFile);
+      assert.equal(errors[0].path, 'capabilities[1]');
+    }
+  });
+
   it('prints the assembled manifest without creating root output or replacing a build', async (t) => {
     const appPath = await copyFixtureApp(t, 'node-compose-esm');
     const root = path.join(appPath, 'app.json');

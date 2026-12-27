@@ -13,6 +13,17 @@ import Settings from '../../services/Settings.js';
 import { createFakeDocker } from '../app/fakes.mjs';
 
 describe('DockerHelper characterization', () => {
+  it('explains missing emulation without prompting when stdin is closed', async (t) => {
+    t.mock.getter(process, 'stdin', () => {
+      return { isTTY: false };
+    });
+
+    await assert.rejects(
+      DockerHelper.fixDockerEmulationError('arm64', {}),
+      /Set up Docker emulation for arm64/,
+    );
+  });
+
   it('cleans the session directory after a copy error', async () => {
     let directory;
 
