@@ -1,349 +1,138 @@
-# Homey
+# Homey CLI
 
-Command-line interface and type declarations for Homey Apps.
-
-## Installation
-
-```bash
-$ npm i -g homey
-```
+Create, test and publish Homey apps, or use the Homey API from your terminal.
 
 ## Getting started
 
-To get started run:
+Install [Node.js](https://nodejs.org/) 24 or later, then install the CLI.
 
-```bash
-$ homey --help
+```sh
+npm install --global homey
 ```
 
-Or read the [getting started](https://apps.developer.homey.app/the-basics/getting-started) documentation.
+Run `homey app create` to start a new app. The CLI includes an `AGENTS.md` file
+for coding agents by default. Pass `--no-agents` to skip it.
 
-## App development guidance
+Enter the app directory. Install dependencies before validating an existing
+TypeScript project. Python apps may need Docker to prepare dependencies.
 
-Run `homey app guide` from an app directory or pass `--path <app-directory>`.
-The guide reads the project and explains which files to edit, how to build
-and which validation level to use. It reads the editable manifest even when
-the generated root `app.json` is missing or stale. It leaves project files
-untouched. Outside an app directory it prints general guidance.
+Use the guide to find the editable manifest, then validate your changes.
 
-`homey app create` includes an editable `AGENTS.md` by default for JavaScript,
-TypeScript and Python apps. It points coding agents to the installed CLI's guide.
-Answer no at the prompt or pass `--no-agents` to skip the file, including with
-`--yes` or `HOMEY_HEADLESS=1`. Existing projects can use the guide without this file.
+```sh
+homey app guide
+homey app validate --level debug
+```
 
-## Connecting to Homey
+To test locally, start Docker, sign in and select your Homey.
 
-The CLI caches your profile and Homey list for five minutes. Run `homey list --refresh`
-or `homey whoami --refresh` to update both. If you hit a rate limit, wait a minute before retrying.
+```sh
+homey login
+homey select
+homey app run
+```
 
-USB discovery is off by default. Use `--usb` for one command, such as `homey app run --usb`,
-or set `HOMEY_USB=1` for your shell session. Use `--no-usb` to override it.
+Use `homey app run --remote` to run the app directly on Homey Pro, Homey Pro mini
+or Homey Self-Hosted Server.
 
-## App manifests
+Use `homey app run --usb` to enable USB discovery. If a Homey is missing from
+the list, try `homey list --refresh`.
 
-Use `homey app manifest --json` to inspect the assembled manifest from the current
-project sources, including drivers, Flow cards and translations. This command
-doesn't write files, compile code, copy dependencies or validate the app.
-It works without an existing build. For example, list the driver IDs with
+## Developing an app
+
+Use `homey app driver create` to add a device driver. Run `homey app --help`
+to explore other commands or see the [Homey Apps SDK documentation](https://apps.developer.homey.app/).
+
+### App manifests
+
+Run `homey app manifest --json` to inspect the assembled manifest without building
+or writing files. For example, list the driver IDs with
 `homey app manifest --json | jq -r '.drivers[]?.id'`.
 
-When `.homeycompose/app.json` exists, the CLI reads it to select the runtime.
-`homey app build`, `homey app validate` and `homey app run` generate the root
-`app.json` from Compose sources, even if the previous output is missing or invalid.
-Node.js apps using `--skip-build` still need a previously built app.
+If `.homeycompose/app.json` exists, edit it for app metadata. Builds write the
+assembled manifest to `.homeybuild/app.json`. Builds, validation and version
+changes overwrite the root `app.json` only if it already exists.
 
 Without `.homeycompose/app.json`, the root `app.json` remains the source manifest.
 
-## Reusing a Node.js build
+### Reusing a Node.js build
 
-Run `homey app build` once. Then `homey app run --skip-build` and
-`homey app install --skip-build` validate and reuse the app in `.homeybuild/`.
-The CLI prints the app ID and version it will use. Rebuild to pick up source changes.
-Runtime settings in `env.json` and live widget previews still come from the project.
+After `homey app build`, use `homey app run --skip-build` or
+`homey app install --skip-build` to reuse the last build. Rebuild after source
+changes. Validation, review and translation preserve the previous build.
 Python apps always rebuild.
 
-Commands take an exclusive lock while preparing, validating and packing the build.
-If another command is using `.homeybuild/`, retry once it finishes. Publishing
-uploads the archive packed during validation, even if you rebuild during the upload.
-
-Each local Docker run takes a private copy of the validated app before releasing
-the lock. The CLI uses the system temporary directory or, if that directory is
-inside the app, the project's parent directory. Rebuilding the project won't
-change a running app. Restart it to pick up a new build. Live widget previews
-and modules linked with `--link-modules` still use their original paths.
-The CLI removes the copy when the session ends.
-
-The CLI writes `.homeybuild/.homey-build-complete` after preparing production
-dependencies, compiling TypeScript when needed and passing validation. On reuse,
-it checks for this marker, compares the built app ID with the project's editable
-manifest and validates the build again. If you edit or delete files inside
-`.homeybuild/`, rebuild to restore them.
-
-Rebuild once after upgrading from a CLI without this marker. `app validate`,
-`app review` and `app translate` check the current project and preserve any
-existing build. They do not update the files reused by `--skip-build`.
-
-For JavaScript and Python, validation uses a temporary directory outside the app
-and leaves `.homeybuild/` in place. If the system temp directory is inside the app,
-the CLI uses the app’s parent directory. TypeScript build scripts require `.homeybuild/`, so the
-CLI temporarily saves the previous build in `.homeybuild-validation/.homeybuild/`.
-If you press Ctrl+C, the CLI waits for the script to stop and restores the build.
-After a forced shutdown, check `.homeybuild-validation/` for the saved build and
-move that directory aside before retrying.
+Restart a local Docker run to pick up a new build. Only local Docker runs serve
+widget files live from `widgets/<id>/public/`. Remote runs and installs use the
+built files. Both run and install read the current `env.json`.
 
 ## Reviewing an app
 
-Run `homey app review` from an app directory. The default uses `OPENAI_API_KEY` with
-`openai/gpt-6-luna`. For Anthropic, set `ANTHROPIC_API_KEY` and choose an Anthropic model
-with `--model`.
+AI reviews send selected source files, images and instructions to OpenAI or Anthropic.
+API charges, plan limits and usage credits may apply. Preview the selection first.
+The dry run skips the model call and intentionally exits with code 1.
 
-To use your ChatGPT plan, install [Codex CLI](https://developers.openai.com/codex/cli/)
-0.179.0 or newer, sign in with ChatGPT, and run the review locally.
-
-```bash
-codex login
-homey app review --auth codex
+```sh
+HOMEY_AI_REVIEW_DRY_RUN=1 homey app review --verbose
 ```
 
-Codex sends the review prompt, filtered source, app-specific instructions and images
-through its OpenAI provider. Your local Codex configuration and managed policies apply.
-Reviews count toward Codex usage limits. Codex uses your configured model by default.
-Use `--model openai/<model>` to select another model available to your account.
-
-To use your Claude plan, install the unmodified [Claude Code CLI](https://code.claude.com/docs/en/cli-reference)
-on your PATH and sign in directly with Anthropic. This integration was tested
-with Claude Code 2.1.355. On Windows, Homey can launch either the native installation
-or the executable installed by npm.
-
-```bash
-claude auth login
-homey app review --auth claude
-```
-
-Homey checks for a first-party Claude plan login and runs the local `claude -p` command.
-Use `--model anthropic/sonnet` to select a model or omit `--model` for Claude Code’s
-default in restricted mode. Homey resolves a relative `CLAUDE_CONFIG_DIR` from your
-current directory and honors `CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK=1`.
-Homey leaves [authentication](https://code.claude.com/docs/en/legal-and-compliance)
-to Claude Code. It does not read login credentials, forward provider keys or fall back
-to API authentication. Signed-in reviews
-[count toward your plan limits](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan).
-If your organization enables [usage credits](https://support.claude.com/en/articles/12005970-manage-usage-credits-for-team-and-seat-based-enterprise-plans),
-reviews can incur charges after your included usage runs out.
-
-Claude Code sends the review prompt, filtered source, app-specific instructions and
-images to Anthropic. Homey runs it in a temporary directory with safe and restricted
-modes, built-in and MCP tools disabled, and session persistence off. Before sending app
-content, Homey checks the active process’s plan, permission mode, tool restrictions and
-MCP server list. If Claude Code cannot confirm these settings, the review stops.
-Claude Code reports the exact tool list only after receiving input. At that point,
-Homey stops the review if any tool other than structured output is available.
-
-Admin policies and managed hooks can still apply. An exclusive
-[managed MCP configuration](https://code.claude.com/docs/en/managed-mcp) prevents startup.
-Check your organization’s policies before submitting code.
-
-During a review, the CLI shows the model and elapsed time. With either local CLI, the model
-appears when the session starts. Piped output uses one line per stage and
-`--json` keeps progress out of the result. Press Ctrl+C to stop waiting and exit
-with code 130. The provider may still process a request it already received.
-
-Place app-specific guidance in `.homeyreview.md` at the root of your app. All authentication
-modes apply the same ignore rules, file size limits and redaction as for source files.
-The reviewer includes nonblank guidance once and keeps App Store rules in effect.
-
-The reviewer also applies `.gitignore` and `.homeyignore` to app images. Use `--verbose`
-or a dry run to see which app images were selected. Required assets still need to pass
-publish validation.
-
-Codex mode requires an isolated, temporary thread with no tools or workspace access.
-If sign-in or isolation fails, the review stops without falling back to an API key.
-Homey forwards proxy settings and the certificate bundle paths in `CODEX_CA_CERTIFICATE`
-and `SSL_CERT_FILE` to Codex. Relative paths resolve from the directory where you run Homey.
-
-To inspect the file list and exclusions before submitting anything, run
-`HOMEY_AI_REVIEW_DRY_RUN=1 homey app review --auth codex --verbose`. Replace `codex` with `claude`
-to preview a Claude Code review. A dry run intentionally exits with an error before
-starting either CLI.
+Use `homey app review` for a first submission or `homey app review --type update`
+for a published app. See [review setup and data handling](https://github.com/athombv/node-homey/blob/develop/docs/app-review.md)
+to choose a provider and check which files the reviewer includes.
 
 ## Publishing from CI
 
 Save your personal access token from [Homey Developer Tools](https://tools.developer.homey.app/me)
-as a CI secret named `HOMEY_DEVELOPER_TOKEN`. Pass it to `homey app publish` as an environment
-variable with the same name. This token lets you publish apps through your developer account.
-A Homey API key grants access to a specific Homey.
+as a CI secret and pass it to the CLI as `HOMEY_DEVELOPER_TOKEN`. Existing
+workflows can still use `HOMEY_PAT` as a fallback.
 
-The CLI and newly generated GitHub Actions workflows use `HOMEY_PAT` when `HOMEY_DEVELOPER_TOKEN`
-is unset or empty. Both names accept the same token. Existing workflows can keep using
-`HOMEY_PAT` until you update their secret references.
-
-### JSON results for automation
-
-Use `--json` to get the result of a version change or upload directly. The commands
-write one JSON object to stdout and send progress and interactive prompts to stderr.
-Check the exit status before using the result. Command failures exit with code 1
-and return an object such as `{"error":"Missing changelog for v1.2.4, and running in headless mode."}`.
-Argument parsing errors are reported by the CLI on stderr.
+This example increments the patch version and adds an English changelog entry.
 
 ```sh
 homey app version patch --changelog "Improve pairing" --json
 ```
 
-```json
-{
-  "id": "com.example.app",
-  "previousVersion": "1.2.3",
-  "version": "1.2.4"
-}
-```
+The result includes `id`, `previousVersion` and `version`. With `--commit`, the CLI
+commits the editable manifest, the generated root manifest if tracked and any
+changelog update, then creates a Git tag.
 
-With `--commit`, the CLI also creates a Git commit and tag. It commits the editable
-manifest, the generated root manifest if already tracked, and any requested
-changelog update. Version changes apply localized manifest fields without
-rewriting runtime locale files. If you omit the changelog and no English entry
-exists, the CLI uses the version bump message for the tag. A failed tag
-leaves the commit in place and returns an error. Check the commit before
-retrying a version bump. Set `HOMEY_HEADLESS=1` to skip the optional push prompt.
+**Check the version and Git state before retrying a failed bump.** The version
+can change even if the changelog update, commit or tag fails.
 
-For unattended uploads, set `HOMEY_HEADLESS=1` and provide an English changelog
-for the current version. Interactive confirmation still applies with `--json` alone.
+For an unattended upload, set `HOMEY_HEADLESS=1` and provide an English changelog
+entry for the current version. `--json` alone still allows prompts.
 
 ```sh
 HOMEY_HEADLESS=1 homey app publish --json
 ```
 
-```json
-{
-  "id": "com.example.app",
-  "version": "1.2.4",
-  "buildId": "build-123",
-  "url": "https://tools.developer.homey.app/apps/app/com.example.app/build/build-123"
-}
+Both commands write JSON to stdout and progress to stderr. Check the exit status
+before parsing stdout. Command failures return `{"error":"…"}`, but argument
+errors can leave stdout empty and print usage to stderr.
+
+A successful upload returns `id`, `version`, `buildId` and a Developer Tools `url`.
+You decide when to release the uploaded build.
+
+## Homey API
+
+List devices on the selected Homey or inspect the schema for that operation.
+
+```sh
+homey api devices get-devices --json
+homey api schema --manager devices --operation get-devices --json
 ```
 
-The URL opens the uploaded build in Developer Tools. Uploading a build leaves
-the decision to release it to the developer. If an optional Git step fails after
-an interactive upload, the CLI warns on stderr in JSON mode and still returns
-the uploaded build ID and URL.
-
-## Testing
-
-Run the hermetic test suite without a Homey, account credentials, network access, or Docker:
-
-```bash
-npm test
-```
-
-Run the same suite with production coverage and the repository coverage thresholds:
-
-```bash
-npm run test:coverage
-```
-
-The app lifecycle tests copy the example apps in `tests/fixtures/apps` to temporary directories
-before building or modifying them.
-
-### Optional Docker smoke test
-
-With a local Docker daemon running, verify the real Docker connection and container lifecycle:
-
-```bash
-npm run test:docker
-```
-
-The smoke test pulls `alpine:3.20` when it is not available locally, runs a one-shot labeled
-container, and removes the container afterward. It is not part of normal tests or CI. Override the
-image with `HOMEY_TEST_DOCKER_IMAGE` or the socket with `HOMEY_TEST_DOCKER_SOCKET` when needed.
-
-## Releasing
-
-Maintainers can find the release and branch build procedures in [RELEASING.md](RELEASING.md).
+Use `homey api --help` to explore managers and `homey api raw --help` for direct
+HTTP requests. The `--jq` option requires [jq](https://jqlang.org/) on your PATH.
 
 ## Shell completion
 
-### Bash
+Run the command for your shell **once in your terminal**, then restart the shell.
 
-Add this line to your `~/.bashrc`:
+- Bash — `SHELL=/bin/bash homey completion >> ~/.bashrc`
+- Zsh — `SHELL=/bin/zsh homey completion >> ~/.zshrc`
 
-```bash
-homey completion >> ~/.bashrc
-```
+## Contributing
 
-Then restart your shell, or run:
-
-```bash
-source ~/.bashrc
-```
-
-### Zsh
-
-Add this line to your `~/.zshrc`:
-
-```bash
-SHELL=/bin/zsh homey completion >> ~/.zshrc
-```
-
-Then restart your shell, or run:
-
-```bash
-source ~/.zshrc
-```
-
-## Homey API CLI
-
-Use `homey api` for direct Homey API access.
-
-### Raw requests
-
-```bash
-homey api raw --path /api/manager/system/
-homey api raw --homey-id <HOMEY_ID> --path /api/manager/system/
-homey api raw -X POST --path /api/manager/flow/flow --body '{"name":"Test Flow"}'
-homey api raw -X POST --path /api/manager/flow/flow --body @payload.json
-homey api raw --path /api/manager/system/ --token <TOKEN> --address http://192.168.1.100
-homey api raw --path /api/manager/system/ --token <TOKEN> --homey-id <HOMEY_ID>
-```
-
-`--body` is only supported for `POST` and `PUT`, matching the `homey-api` call behavior.
-
-### Schema introspection
-
-```bash
-homey api schema
-homey api schema --manager devices --operation get-devices --json
-homey api schema --json --jq '.managers | keys'
-```
-
-`--jq` requires the `jq` binary to be installed and available in `PATH`.
-
-## Homey Apps SDK Documentation
-
-Please visit https://homey.app/developer for more information.
-
-## Useful links
-
-### Z-Wave
-
-The `zwave` installs [homey-zwavedriver](https://www.npmjs.com/package/homey-zwavedriver).
-
-### Zigbee
-
-The `zigbee` installs [homey-zigbeedriver](https://www.npmjs.com/package/homey-zigbeedriver).
-
-### RF
-
-The `rf` installs [homey-rfdriver](https://www.npmjs.com/package/homey-rfdriver), and copies pairing templates to `/.homeycompose/`.
-
-### OAuth2
-
-The `oauth2` installs [homey-oauth2app](https://github.com/athombv/node-homey-oauth2app).
-
-### Log
-
-The `log` installs [homey-log](https://www.npmjs.com/package/homey-log). You must still require the module in the app yourself:
-
-```
-const Log = require('homey-log');
-```
-
-Don't forget to add the `HOMEY_LOG_URL` variable to your `env.json`.
+See the [contributor guide](https://github.com/athombv/node-homey/blob/develop/CONTRIBUTING.md)
+for local development and tests, or the [release guide](https://github.com/athombv/node-homey/blob/develop/RELEASING.md)
+for publishing the CLI.

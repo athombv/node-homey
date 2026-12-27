@@ -24,9 +24,16 @@ describe('Python lifecycle characterization', () => {
     await app.removeDependencies({ dependencies: ['requests'] });
     await assert.rejects(fs.access(rootPath), { code: 'ENOENT' });
     await app.build();
-    const manifest = JSON.parse(await fs.readFile(rootPath, 'utf8'));
+    await assert.rejects(fs.access(rootPath), { code: 'ENOENT' });
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(appPath, '.homeybuild', 'app.json'), 'utf8'),
+    );
     assert.deepStrictEqual(manifest.pythonPackages, []);
     assert.strictEqual(manifest.runtime, 'python');
+
+    await fs.writeFile(rootPath, '');
+    await app.build();
+    assert.deepStrictEqual(JSON.parse(await fs.readFile(rootPath, 'utf8')), manifest);
   });
 
   it('validates the current Python app and restores its previous build', async (t) => {

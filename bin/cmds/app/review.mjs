@@ -148,6 +148,8 @@ export const handler = async (yargs) => {
       brandColor: manifest.brandColor,
       submissionType: yargs.type,
       images: collectImages(appPath, manifest),
+      // Legacy Compose apps also assemble files into their editable root manifest.
+      useLocalReviewManifest: fs.existsSync(path.join(appPath, '.homeycompose')),
       useLocalReviewImages: true,
       useLocalReviewInstructions: true,
       onExtracted: (extraction) => {

@@ -14,7 +14,7 @@ export const builder = (yargs) => {
       alias: 'r',
       type: 'boolean',
       default: false,
-      desc: 'Upload the app to Homey Pro and run remotely, instead of a Docker container on this machine. Defaults to true for Homey Pro 2019 and earlier.',
+      desc: 'Run the app directly on Homey Pro, Homey Pro mini or Homey Self-Hosted Server. Homey Pro (2016–2019) always uses this mode.',
     })
     .option('skip-build', {
       alias: 's',
