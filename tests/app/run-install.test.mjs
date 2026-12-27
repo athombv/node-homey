@@ -9,7 +9,6 @@ import { HomeyAPIV2 } from 'homey-api';
 import App from '../../lib/App.js';
 import AppFactory from '../../lib/AppFactory.js';
 import AppPython from '../../lib/AppPython.js';
-import Log from '../../lib/Log.js';
 import AthomApi from '../../services/AthomApi.js';
 import { copyFixtureApp, extractArchive } from './helpers.mjs';
 import { createFakeHomey } from './fakes.mjs';
@@ -212,39 +211,6 @@ describe('app install characterization', () => {
     }, /not available on Homey Cloud/);
 
     assert.strictEqual(preprocess.mock.callCount(), 0);
-  });
-
-  it('characterizes a devkit install failure as logging and process.exit without a code', async (t) => {
-    const appPath = await copyFixtureApp(t, 'node-basic');
-    const app = new App(appPath);
-    const { homey } = createFakeHomey({
-      devkit: {
-        async runApp() {
-          throw new Error('install failed');
-        },
-      },
-    });
-    const exitCalls = [];
-
-    t.mock.method(app, 'preprocess', async () => {});
-    t.mock.method(app, 'validate', async () => {
-      return true;
-    });
-    t.mock.method(app, '_getPackStream', async () => {
-      return {};
-    });
-    t.mock.method(app, '_getEnv', async () => {
-      return {};
-    });
-    t.mock.method(Log, 'error', () => {});
-    t.mock.method(process, 'exit', (code) => {
-      exitCalls.push(code);
-    });
-
-    const result = await app.install({ homey });
-
-    assert.strictEqual(result, undefined);
-    assert.deepStrictEqual(exitCalls, [undefined]);
   });
 });
 

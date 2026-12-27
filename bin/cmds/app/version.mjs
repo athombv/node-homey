@@ -7,7 +7,7 @@ export const desc = "Update a Homey App's version";
 export const builder = (yargs) => {
   return applyJsonOutputOption(yargs)
     .positional('next', {
-      describe: 'patch/minor/major or semver',
+      describe: 'patch, minor, major or a release version such as 1.2.3',
       type: 'string',
     })
     .option('changelog', {

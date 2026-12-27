@@ -49,71 +49,92 @@ async function projectGuidance(appPath) {
     ? manifest.platforms.map(manifestText).filter(Boolean)
     : [];
 
-  const lines = ['## This project', ''];
-  if (identity.length) {
-    lines.push(`- ${identity.join(' ')}`);
-  }
-  if (platforms.length) {
-    lines.push(`- Platforms · ${platforms.join(', ')}`);
+  const runtime = manifest.runtime ?? 'nodejs';
+  const usesTypeScript = runtime === 'nodejs' && App.usesTypeScript({ appPath });
+  const details = [];
+  if (runtime === 'nodejs') {
+    details.push(usesTypeScript ? 'Node.js (TypeScript)' : 'Node.js');
+  } else if (runtime === 'python') {
+    details.push('Python');
   }
   if (Number.isInteger(manifest.sdk)) {
-    lines.push(`- Homey Apps SDK v${manifest.sdk}`);
+    details.push(`SDK v${manifest.sdk}`);
+  }
+  if (platforms.length) {
+    details.push(platforms.join(', '));
   }
 
-  const runtime = manifest.runtime ?? 'nodejs';
-  if (runtime === 'python') {
-    lines.push(
-      '- Python apps always rebuild. Preparing dependencies can require Docker.',
-      '  Use `homey app dependencies --help` to manage Python packages.',
-    );
-  } else if (runtime === 'nodejs' && App.usesTypeScript({ appPath })) {
-    lines.push('- Node.js with TypeScript. Validation runs `npm run build` into `.homeybuild/`.');
-  } else if (runtime === 'nodejs') {
-    lines.push('- Node.js app. Check `package.json` for project-specific scripts.');
-  }
+  const cli = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'));
+  details.push(`CLI ${cli.version}`);
 
-  if (runtime === 'nodejs') {
-    lines.push(
-      '- `homey app run --skip-build` and `homey app install --skip-build` reuse a complete build.',
-      '  Validation preserves that build. Rebuild to pick up source changes.',
-    );
-  }
+  const hasGeneratedManifest = isCompose && Boolean(HomeyCompose.getGeneratedManifestPath(appPath));
+  const lines = [`# ${identity.join(' ') || 'Homey app'}`, '', details.join(' · '), ''];
 
   if (isCompose) {
-    lines.push(
-      '- Edit `.homeycompose/app.json` for app metadata. Builds write `.homeybuild/app.json`.',
-    );
-    if (HomeyCompose.getGeneratedManifestPath(appPath)) {
+    lines.push('- Edit `.homeycompose/app.json`. Builds write `.homeybuild/app.json`.');
+
+    if (hasGeneratedManifest) {
       lines.push(
-        '- The CLI regenerates the root `app.json` while it exists. Move any manual edits into the Compose sources.',
-        '  To stop generating it, check imports, scripts and CI. Use CLI 4.10.0 or later everywhere, then delete the file and commit the removal if tracked.',
+        '- Validation and builds overwrite the root `app.json`.',
+        '  Move manual edits into the Compose sources first.',
       );
     }
   } else if (hasComposeFolder) {
     lines.push(
-      '- **Warning** — `.homeycompose/app.json` is missing. Older apps can use the root `app.json`, but `homey app driver create` requires the Compose manifest.',
+      '- **Warning** — `.homeycompose/app.json` is missing. Edit the root `app.json`.',
+      '  `homey app driver create` requires the Compose manifest.',
     );
   } else {
-    lines.push('- Edit the root `app.json` for app metadata.');
+    lines.push('- Edit the root `app.json` for app metadata, drivers and Flow cards.');
   }
 
   if (hasComposeFolder) {
     lines.push(
-      '- Edit driver definitions in `drivers/<id>/driver.compose.json` and app Flow cards in `.homeycompose/flow/`.',
-      isCompose
-        ? '- Use `homey app driver create` or `homey app flow create` to add new components.'
-        : '- Use `homey app flow create` to add Flow cards.',
-      '- Validation can update locales and driver views. Review the resulting diff.',
-    );
-  } else {
-    lines.push(
-      '- Define drivers and Flow cards in `app.json`. Use `homey app compose` only to migrate to Homey Compose.',
+      '- Drivers live in `drivers/<id>/driver.compose.json`.',
+      '- App Flow cards live in `.homeycompose/flow/`.',
+      '- Validation can update locales and driver views. Review the diff.',
     );
   }
 
-  if (existsSync(path.join(appPath, '.github/workflows/homey-app-validate.yml'))) {
+  if (usesTypeScript) {
+    lines.push('- Validation runs `npm run build` and preserves the previous build.');
+  } else if (runtime === 'python') {
     lines.push(
-      '- Check `.github/workflows/homey-app-validate.yml` for the validation level used by CI.',
+      '- Run and install always rebuild. Python dependencies may require Docker.',
+      '  See `homey app dependencies --help`.',
+    );
+  }
+
+  lines.push(
+    '',
+    '## From the app root',
+    '',
+    '- `homey app manifest --json` shows the assembled manifest without writing files.',
+    '- `homey app validate --level debug` checks your changes. Add `--json` for structured errors.',
+  );
+
+  const validationWorkflow = '.github/workflows/homey-app-validate.yml';
+  if (existsSync(path.join(appPath, validationWorkflow))) {
+    lines.push(`- Check \`${validationWorkflow}\` for the validation level used by CI.`);
+  }
+
+  lines.push(
+    '- `homey app run` tests the app on the selected Homey.',
+    '- `homey app --help` lists app commands.',
+  );
+
+  if (hasGeneratedManifest) {
+    lines.push(
+      '',
+      '## Optional migration — delete the root `app.json`',
+      '',
+      'You can stop generating this file by deleting it.',
+      '',
+      '1. Check that imports, scripts and CI work without it.',
+      '2. Use CLI 4.10.0 or later locally and in CI.',
+      '3. Delete `app.json` and commit the removal if tracked.',
+      '',
+      'To restore it, create an empty root `app.json` and run `homey app build`.',
     );
   }
 
@@ -122,30 +143,8 @@ async function projectGuidance(appPath) {
 
 export const handler = async ({ path: appPath }) => {
   try {
-    const { version } = JSON.parse(
-      readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'),
-    );
     const guidance = await projectGuidance(appPath);
-    const lines = [
-      `# Homey app development · CLI ${version}`,
-      '',
-      ...guidance,
-      '',
-      '## Working from the app root',
-      '',
-      '- Inspect the current manifest with `homey app manifest --json` without building or writing files.',
-      '- Run `homey app validate --level debug` after edits.',
-      '- Use `homey app build` to prepare the app. Treat `.homeybuild/` as generated output.',
-      '- Use `homey app run` to test on the selected Homey.',
-      '- Before release, run `homey app validate --level publish` or use `--level verified` for verified apps.',
-      '',
-      'For automation, `homey app version` and `homey app publish` support `--json`. Check the exit status before using the result.',
-      '',
-      'Use `homey app --help` to discover commands and `homey app <command> --help` for options.',
-      'https://apps.developer.homey.app',
-    ];
-
-    Log(lines.join('\n'));
+    Log(guidance.join('\n'));
   } catch (error) {
     Log.error(error);
     process.exitCode = 1;

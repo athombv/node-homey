@@ -83,6 +83,7 @@ export function createFakeDocker(overrides = {}) {
     },
     async run(image, command, output, options) {
       calls.run.push({ image, command, output, options });
+      return [{ StatusCode: 0 }];
     },
     ...overrides,
   };
