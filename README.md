@@ -31,9 +31,11 @@ homey select
 homey app run
 ```
 
-Use `homey app run --remote` to run directly on Homey Pro. For a USB connection,
-enable discovery with `homey app run --usb`. If a Homey is missing from the list,
-try `homey list --refresh`.
+Use `homey app run --remote` to run the app directly on Homey Pro, Homey Pro mini
+or Homey Self-Hosted Server.
+
+Use `homey app run --usb` to enable USB discovery. If a Homey is missing from
+the list, try `homey list --refresh`.
 
 ## Developing an app
 
