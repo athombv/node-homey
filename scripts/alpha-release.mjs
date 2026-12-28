@@ -64,7 +64,7 @@ export function selectAlphaVersion(current, action, target, versions, tags = [])
   if (target.includes('-alpha.')) return target;
 
   let next = 0n;
-  for (const version of Object.keys(versions)) {
+  for (const version of taken) {
     if (!version.startsWith(`${selected}-alpha.`)) continue;
     const match = versionPattern.exec(version);
     if (!match) continue;
