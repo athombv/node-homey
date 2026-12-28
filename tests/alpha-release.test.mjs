@@ -29,6 +29,15 @@ test('auto alpha follows the prerelease core, ignoring other channels and cores'
   );
 });
 
+test('auto alpha skips versions tagged in Git but missing from npm', () => {
+  const versions = { '0.1.0-alpha.0': {} };
+  const tags = ['0.1.0-alpha.1', '0.2.0-alpha.99', '0.1.0-beta.3'];
+
+  const selected = selectAlphaVersion('0.1.0-beta.3', 'auto', '', versions, tags);
+
+  assert.equal(selected, '0.1.0-alpha.2');
+});
+
 test('patch skips occupied stable versions and explicit bumps use their requested cores', () => {
   const versions = { '4.6.5': {} };
   assert.equal(selectAlphaVersion('4.6.4', 'auto', '', versions), '4.6.6-alpha.0');
