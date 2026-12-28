@@ -256,6 +256,18 @@ describe('app create, options answering prompts in advance', () => {
 
 describe('app create, non-interactive scaffolding', () => {
   for (const language of ['javascript', 'typescript', 'python']) {
+    it(`declares only required image paths for a new ${language} app`, async (t) => {
+      const { appJson } = await createHeadless(t, {
+        ...REQUIRED,
+        'programming-language': language,
+      });
+
+      assert.deepStrictEqual(appJson.images, {
+        small: '/assets/images/small.png',
+        large: '/assets/images/large.png',
+      });
+    });
+
     it(`includes stable instructions and the ${language} SDK reference by default`, async (t) => {
       const { appPath } = await createHeadless(t, {
         ...REQUIRED,
@@ -271,6 +283,33 @@ describe('app create, non-interactive scaffolding', () => {
       assert.ok(instructions.includes(`https://${sdk}.developer.homey.app`));
     });
   }
+
+  it('declares only required image paths for a new driver', async (t) => {
+    const { appPath } = await createHeadless(t, REQUIRED);
+    const app = AppFactory.getAppInstance(appPath);
+    const answers = {
+      driverName: 'Lamp',
+      driverId: 'lamp',
+      driverClass: 'light',
+      driverCapabilities: ['onoff'],
+      confirm: true,
+    };
+    t.mock.method(inquirer, 'prompt', async () => {
+      return answers;
+    });
+    t.mock.method(app, 'questionDriverWireless', async () => {
+      return { connectivity: ['lan'] };
+    });
+
+    await app.createDriver();
+    const driverPath = path.join(appPath, 'drivers', 'lamp', 'driver.compose.json');
+    const driver = JSON.parse(await fs.readFile(driverPath, 'utf8'));
+
+    assert.deepStrictEqual(driver.images, {
+      small: '{{driverAssetsPath}}/images/small.png',
+      large: '{{driverAssetsPath}}/images/large.png',
+    });
+  });
 
   it('skips AGENTS.md when opted out', async (t) => {
     const { exists } = await createHeadless(t, { ...REQUIRED, agents: false });
