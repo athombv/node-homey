@@ -95,10 +95,14 @@ describe('translateWithOpenAI', () => {
       return { choices: [{ message: { content: '{}' } }] };
     });
 
-    await new Translate({ appPath }).translateWithOpenAI({ languages: ['pt'], apiKey: 'fixture' });
+    await new Translate({ appPath }).translateWithOpenAI({
+      languages: ['pt', 'sr'],
+      apiKey: 'fixture',
+    });
 
     // App name, app description, locales/en.json and README.txt
-    assert.equal(prompts.length, 4);
-    for (const prompt of prompts) assert.match(prompt, /pt \(European Portuguese\)/);
+    for (const variant of ['pt (European Portuguese)', 'sr (Serbian, Latin script)']) {
+      assert.equal(prompts.filter((prompt) => prompt.includes(variant)).length, 4);
+    }
   });
 });
