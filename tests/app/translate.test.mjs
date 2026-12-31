@@ -1,7 +1,11 @@
 import assert from 'node:assert';
+import { createRequire } from 'node:module';
 import { describe, it } from 'node:test';
 import Translate from '../../lib/app/Translate.js';
+import { copyFixtureApp } from './helpers.mjs';
 
+// Translate.js loads the CommonJS build of openai, so mock that one
+const OpenAI = createRequire(import.meta.url)('openai');
 const translate = new Translate({ appPath: '/path/to/app' });
 
 describe('applyTranslationOrder', () => {
@@ -79,5 +83,22 @@ describe('applyTranslationOrder', () => {
     assert.throws(() => {
       translate._applyTranslationOrder({ a: 1 }, ['a', 'b']);
     }, /Error: Invalid path: "a" does not exist or is not an object/);
+  });
+});
+
+describe('translateWithOpenAI', () => {
+  it('names the language variant in the manifest, locale and README prompts', async (t) => {
+    const appPath = await copyFixtureApp(t, 'node-basic');
+    const prompts = [];
+    t.mock.method(OpenAI.Chat.Completions.prototype, 'create', async ({ messages }) => {
+      prompts.push(messages[0].content);
+      return { choices: [{ message: { content: '{}' } }] };
+    });
+
+    await new Translate({ appPath }).translateWithOpenAI({ languages: ['pt'], apiKey: 'fixture' });
+
+    // App name, app description, locales/en.json and README.txt
+    assert.equal(prompts.length, 4);
+    for (const prompt of prompts) assert.match(prompt, /pt \(European Portuguese\)/);
   });
 });
