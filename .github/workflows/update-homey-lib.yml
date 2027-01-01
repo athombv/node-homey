@@ -34,9 +34,9 @@ jobs:
           add-paths: |
             package.json
             package-lock.json
-          commit-message: "chore: update homey-lib"
-          author: "Homey Github Actions Bot <sysadmin+githubactions@athom.com>"
-          committer: "Homey Github Actions Bot <sysadmin+githubactions@athom.com>"
+          commit-message: 'chore: update homey-lib'
+          author: 'Homey Github Actions Bot <sysadmin+githubactions@athom.com>'
+          committer: 'Homey Github Actions Bot <sysadmin+githubactions@athom.com>'
           title: 'chore: update homey-lib'
           body: 'Update homey-lib to the latest published version on NPM. This PR was automatically created by a homey-lib deployment.'
           reviewers: 'jeroenwienk'
